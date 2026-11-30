@@ -3,6 +3,11 @@ export const updateConversationAfterCreateMessage = (
   message,
   senderId,
 ) => {
+
+  if (!conversation.unreadCounts) {
+    conversation.unreadCounts = new Map();
+  }
+
   conversation.set({
     seenBy: [],
     lastMessageAt: message.createdAt,
@@ -21,3 +26,4 @@ export const updateConversationAfterCreateMessage = (
     conversation.unreadCounts.set(memberId, isSender ? 0 : prevCount + 1);
   });
 };
+

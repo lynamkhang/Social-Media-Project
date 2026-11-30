@@ -41,7 +41,7 @@ export const checkFriendship = async (req, res, next) => {
     if (notFriends.length > 0) {
       return res
         .status(403)
-        .json({ message: "Bạn chỉ có thể thêm bạn bà vào nhóm", notFriends });
+        .json({ message: "Bạn chỉ có thể thêm bạn bè vào nhóm", notFriends });
     }
 
     next();

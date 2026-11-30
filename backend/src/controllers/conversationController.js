@@ -81,7 +81,7 @@ export const getConversation = async (req, res) => {
     const conversations = await Conversation.find({
       "participants.userId": userId,
     })
-      .sort({ lastMessageAt: -1, updateAt: -1 })
+      .sort({ lastMessageAt: -1, updatedAt: -1 })
       .populate({
         path: "lastMessage.senderId",
         select: "username avatarUrl",
@@ -121,7 +121,7 @@ export const getMessages = async (req, res) => {
     const query = { conversationId };
 
     if (cursor) {
-      query.createAt = { $lt: new Date(cursor) };
+      query.createdAt = { $lt: new Date(cursor) };
     }
 
     let messages = await Message.find(query)

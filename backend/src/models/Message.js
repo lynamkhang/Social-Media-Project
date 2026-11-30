@@ -6,7 +6,6 @@ const messageSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "Conversation",
       required: true,
-      index: true,
     },
     senderId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -16,17 +15,21 @@ const messageSchema = new mongoose.Schema(
     content: {
       type: String,
       trim: true,
+      maxlength: 5000,
     },
     messageType: {
       type: String,
       enum: ["text", "image", "video"],
+      default: "text",
     },
     mediaUrls: [{ type: String }],
     isEdited: {
       type: Boolean,
+      default: false,
     },
     isDeleted: {
       type: Boolean,
+      default: false,
     },
   },
   {
