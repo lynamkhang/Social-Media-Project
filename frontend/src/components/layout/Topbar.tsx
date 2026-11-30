@@ -3,6 +3,7 @@ import { MessageCircle, House, Users } from "lucide-react";
 import { useAuthStore } from "@/stores/useAuthStore";
 import SearchBar from "../ui/searchbar";
 import Signout from "../auth/Signout";
+import UserAvatar from "../profile/UserAvatar";
 
 const Topbar = () => {
   const { pathname } = useLocation();
@@ -25,7 +26,6 @@ const Topbar = () => {
             <SearchBar />
           </div>
         </div>
-
         {/* Navigation Icons */}
         <div className="flex items-center gap-1">
           <Link
@@ -64,15 +64,14 @@ const Topbar = () => {
             <MessageCircle size={24} />
           </Link>
         </div>
-
         {/* Profile */}
         <div className="flex items-center justify-end ml-6">
           <details className="relative">
             <summary className="list-none cursor-pointer rounded-full focus-visible:outline-2 focus-visible:outline-blue-600">
-              <img
-                src={user?.avatarUrl || "/user.png"}
-                alt={user?.fullName || "Profile"}
-                className="w-10 h-10 rounded-full object-cover"
+              <UserAvatar
+                type="topbar"
+                name={user?.fullName ?? ""}
+                avatarUrl={user?.avatarUrl}
               />
             </summary>
             <div className="absolute right-0 z-10 mt-2 min-w-52 rounded-md border bg-white p-1.5 shadow-lg">
@@ -83,10 +82,11 @@ const Topbar = () => {
                 }
                 className="flex items-center gap-2.5 rounded-md px-2.5 py-2 hover:bg-slate-100 transition-colors"
               >
-                <img
-                  src={user?.avatarUrl || "/user.png"}
-                  alt={user?.fullName || "Profile"}
-                  className="size-9 rounded-full object-cover shrink-0"
+                <UserAvatar
+                  type="chat"
+                  name={user?.fullName ?? ""}
+                  avatarUrl={user?.avatarUrl}
+                  className="shrink-0"
                 />
                 <span className="truncate text-sm font-semibold text-slate-800">
                   {user?.fullName || "Người dùng"}
@@ -96,7 +96,7 @@ const Topbar = () => {
               <Signout />
             </div>
           </details>
-        </div>
+        </div>{" "}
       </div>
     </section>
   );

@@ -13,6 +13,7 @@ import {
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
 import CreateNewChat from "../chat/CreateNewChat";
+import AllChatList from "../chat/AllChatList";
 
 type ChatFilter = "all" | "unread" | "group";
 
@@ -96,7 +97,7 @@ export function AppSidebar({
 
       {/* Content */}
       <SidebarContent>
-
+          {activeFilter === "all" && <AllChatList search={searchQuery}/>}
       </SidebarContent>
 
       {/* Footer */}
