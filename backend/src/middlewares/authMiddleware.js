@@ -13,32 +13,28 @@ export const protectedRoute = async (req, res, next) => {
     }
 
     //Confirm valid token
-    jwt.verify(
-      token,
-      process.env.ACCESS_TOKEN_SECRET,
-      async (err, decodedUser) => {
-        if (err) {
-          console.error(err);
+    let decodedUser;
+    try {
+      decodedUser = jwt.verify(token, process.env.ACCESS_TOKEN_SECRET);
+    } catch (err) {
+      console.error(err);
+      return res
+        .status(401)
+        .json({ message: "Access token expired or incorrect" });
+    }
 
-          return res
-            .status(403)
-            .json({ message: "Access token expired or incorrect" });
-        }
-
-        //Find user
-        const user = await User.findById(decodedUser.userId).select(
-          "-passwordHash"
-        );
-
-        if (!user) {
-          return res.status(404).json({ message: "User not found." });
-        }
-
-        //Return user to req
-        req.user = user;
-        next();
-      }
+    //Find user
+    const user = await User.findById(decodedUser.userId).select(
+      "-passwordHash"
     );
+
+    if (!user) {
+      return res.status(404).json({ message: "User not found." });
+    }
+
+    //Return user to req
+    req.user = user;
+    return next();
   } catch (error) {
     console.error("Error when JWT authorize in authMiddleware", error);
     return res.status(500).json({ message: "System error" });
