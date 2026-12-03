@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import Friend from "../models/Friend.js";
 import User from "../models/User.js";
 import FriendRequest from "../models/FriendRequest.js";
@@ -8,7 +9,11 @@ export const sendFriendRequest = async (req, res) => {
 
     const from = req.user._id;
 
-    if (from === to) {
+    if (typeof to !== "string" || !mongoose.Types.ObjectId.isValid(to)) {
+      return res.status(400).json({ message: "ID người nhận không hợp lệ" });
+    }
+
+    if (from.equals(to)) {
       return res
         .status(400)
         .json({ message: "Không thể gửi lời mời kết bạn cho chính mình" });
@@ -238,7 +243,7 @@ export const getFriendSuggestion = async (req, res) => {
       _id: { $nin: Array.from(excludedIds) },
     })
       .select(
-        "_id username fullName avatarUrl interests location followerCount",
+        "_id username fullName avatarUrl interests location followersCount",
       )
       .limit(100)
       .lean();

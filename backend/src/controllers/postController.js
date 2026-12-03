@@ -1,3 +1,4 @@
+import fs from "fs/promises";
 import Post from "../models/Post.js";
 import PostMedia from "../models/PostMedia.js";
 import cloudinary from "../libs/cloudinary.js";
@@ -6,12 +7,10 @@ export const createPost = async (req, res) => {
   try {
     const { caption, location, tags, visibility } = req.body;
     const userId = req.user._id;
+    const files = req.files || [];
 
     // Check if post is not empty
-    if (
-      (!caption || caption.trim() === "") &&
-      (!req.files || req.files.length === 0)
-    ) {
+    if ((!caption || caption.trim() === "") && files.length === 0) {
       return res.status(400).json({
         message: "Bài đăng ít nhất phải có caption, image hoặc video",
       });
@@ -20,18 +19,19 @@ export const createPost = async (req, res) => {
     // Upload files to Cloudinary
     let uploadResults = [];
     if (files.length > 0) {
-      const uploadPromises = files.map((file) =>
-        cloudinary.uploader.upload(file.path, {
-          folder: "social_media_posts",
-          resource_type: "auto",
-        }),
-      );
-      uploadResults = await Promise.all(uploadPromises);
-
-      const fs = await import("fs/promises");
-      await Promise.all(
-        files.map((file) => fs.unlink(file.path).catch(() => {})),
-      );
+      try {
+        const uploadPromises = files.map((file) =>
+          cloudinary.uploader.upload(file.path, {
+            folder: "social_media_posts",
+            resource_type: "auto",
+          }),
+        );
+        uploadResults = await Promise.all(uploadPromises);
+      } finally {
+        await Promise.all(
+          files.map((file) => fs.unlink(file.path).catch(() => {})),
+        );
+      }
     }
 
     // Determine media type
@@ -56,23 +56,25 @@ export const createPost = async (req, res) => {
     await newPost.save();
 
     // Create PostMedia entries for each uploaded file
-    const mediaEntries = uploadResults.map((result, index) => ({
-      postId: newPost._id,
-      mediaUrl: result.secure_url,
-      mediaType: result.resource_type,
-      order: index,
-      metadata: {
-        publicId: result.public_id,
-        width: result.width,
-        height: result.height,
-        format: result.format,
-        duration: result.duration || null,
-      },
-    }));
+    if (uploadResults.length > 0) {
+      const mediaEntries = uploadResults.map((result, index) => ({
+        postId: newPost._id,
+        mediaUrl: result.secure_url,
+        mediaType: result.resource_type,
+        order: index,
+        metadata: {
+          publicId: result.public_id,
+          width: result.width,
+          height: result.height,
+          format: result.format,
+          duration: result.duration || null,
+        },
+      }));
 
-    await PostMedia.insertMany(mediaEntries);
+      await PostMedia.insertMany(mediaEntries);
+    }
 
-    res.status(201).json({
+    return res.status(201).json({
       message: "Post created successfully",
       post: newPost,
     });
