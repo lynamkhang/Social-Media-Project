@@ -42,6 +42,7 @@ export interface Conversation {
   unreadCounts: Record<string, number>;
   createdAt: string;
   updatedAt: string;
+  isplaceholder?: boolean;
 }
 
 export interface ConversationResponse {

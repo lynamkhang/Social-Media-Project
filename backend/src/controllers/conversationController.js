@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import Conversation from "../models/Conversation.js";
 import Message from "../models/Message.js";
 
@@ -57,14 +58,14 @@ export const createConversation = async (req, res) => {
     }
 
     await conversation.populate([
-      { path: "participants.userId", select: "username avatarUrl" },
+      { path: "participants.userId", select: "username fullName avatarUrl" },
       {
         path: "seenBy",
-        select: "username avatarUrl",
+        select: "username fullName avatarUrl",
       },
       {
         path: "lastMessage.senderId",
-        select: "username avatarUrl",
+        select: "username fullName avatarUrl",
       },
     ]);
 
@@ -83,18 +84,23 @@ export const getConversation = async (req, res) => {
     })
       .sort({ lastMessageAt: -1, updatedAt: -1 })
       .populate({
+        path: "participants.userId",
+        select: "username fullName avatarUrl",
+      })
+      .populate({
         path: "lastMessage.senderId",
-        select: "username avatarUrl",
+        select: "username fullName avatarUrl",
       })
       .populate({
         path: "seenBy",
-        select: "username avatarUrl",
+        select: "username fullName avatarUrl",
       });
 
     const formatted = conversations.map((convo) => {
       const participants = (convo.participants || []).map((p) => ({
         _id: p.userId?._id,
         username: p.userId?.username,
+        fullName: p.userId?.fullName,
         avatarUrl: p.userId?.avatarUrl ?? null,
         joinedAt: p.joinedAt,
       }));
@@ -117,20 +123,51 @@ export const getMessages = async (req, res) => {
   try {
     const { conversationId } = req.params;
     const { limit = 50, cursor } = req.query;
+    const userId = req.user._id;
 
+    if (!mongoose.Types.ObjectId.isValid(conversationId)) {
+      return res
+        .status(400)
+        .json({ message: "ID cuộc trò chuyện không hợp lệ" });
+    }
+
+    const conversation =
+      await Conversation.findById(conversationId).select("participants");
+
+    if (!conversation) {
+      return res
+        .status(404)
+        .json({ message: "Không tìm thấy cuộc trò chuyện" });
+    }
+
+    const isMember = conversation.participants.some(
+      (p) => p.userId.toString() === userId.toString(),
+    );
+
+    if (!isMember) {
+      return res.status(403).json({
+        message: "Bạn không có quyền xem tin nhắn của cuộc trò chuyện này",
+      });
+    }
+
+    const parsedLimit = Math.min(Math.max(Number(limit) || 50, 1), 100);
     const query = { conversationId };
 
     if (cursor) {
-      query.createdAt = { $lt: new Date(cursor) };
+      const cursorDate = new Date(cursor);
+      if (Number.isNaN(cursorDate.getTime())) {
+        return res.status(400).json({ message: "Cursor không hợp lệ" });
+      }
+      query.createdAt = { $lt: cursorDate };
     }
 
     let messages = await Message.find(query)
       .sort({ createdAt: -1 })
-      .limit(Number(limit) + 1);
+      .limit(parsedLimit + 1);
 
     let nextCursor = null;
 
-    if (messages.length > Number(limit)) {
+    if (messages.length > parsedLimit) {
       const nextMessage = messages[messages.length - 1];
       nextCursor = nextMessage.createdAt.toISOString();
       messages.pop();
