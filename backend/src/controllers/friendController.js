@@ -59,6 +59,8 @@ export const sendFriendRequest = async (req, res) => {
       message,
     });
 
+    await request.populate("to", "_id username fullName avatarUrl");
+
     return res
       .status(200)
       .json({ message: "Gửi lời mời kết bạn thành công", request });
