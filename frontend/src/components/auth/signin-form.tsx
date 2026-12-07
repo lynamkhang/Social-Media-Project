@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils";
 import { Card, CardContent } from "@/components/ui/card";
-import { Label } from "@radix-ui/react-label";
+import { Label } from "../ui/label";
 import { Input } from "../ui/input";
 import { Button } from "../ui/button";
 import z from "zod";
@@ -33,9 +33,12 @@ export function SigninForm({
   const onSubmit = async (data: SignInFormValues) => {
     const { identifier, password } = data;
 
-    await signIn(identifier, password);
-
-    navigate("/");
+    try {
+      await signIn(identifier, password);
+      navigate("/");
+    } catch {
+      // Error toast is already handled in useAuthStore.signIn
+    }
   };
 
   return (

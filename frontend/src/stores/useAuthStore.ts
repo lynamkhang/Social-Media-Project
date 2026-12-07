@@ -18,7 +18,8 @@ export const useAuthStore = create<AuthState>()(
 
       clearState: () => {
         set({ accessToken: null, user: null, loading: false });
-        localStorage.clear();
+        localStorage.removeItem("auth-storage");
+        localStorage.removeItem("chat-storage");
         useChatStore.getState().reset();
       },
 
@@ -26,13 +27,13 @@ export const useAuthStore = create<AuthState>()(
         try {
           set({ loading: true });
 
-          //Call API
           await authService.signUp(username, password, email, fullname);
 
           toast.success("Đăng ký thành công! Vui lòng đăng nhập.");
         } catch (error) {
           console.error("Sign up error:", error);
           toast.error("Đăng ký thất bại. Vui lòng thử lại.");
+          throw error;
         } finally {
           set({ loading: false });
         }
@@ -42,7 +43,8 @@ export const useAuthStore = create<AuthState>()(
         try {
           set({ loading: true });
 
-          localStorage.clear();
+          localStorage.removeItem("auth-storage");
+          localStorage.removeItem("chat-storage");
           useChatStore.getState().reset();
 
           const { accessToken } = await authService.signIn(
@@ -58,6 +60,7 @@ export const useAuthStore = create<AuthState>()(
         } catch (error) {
           console.error("Sign in error:", error);
           toast.error("Đăng nhập thất bại. Vui lòng thử lại.");
+          throw error;
         } finally {
           set({ loading: false });
         }

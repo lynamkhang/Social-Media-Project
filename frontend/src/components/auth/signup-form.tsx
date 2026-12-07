@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils";
 import { Card, CardContent } from "@/components/ui/card";
-import { Label } from "@radix-ui/react-label";
+import { Label } from "../ui/label";
 import { Input } from "../ui/input";
 import { Button } from "../ui/button";
 import z from "zod";
@@ -41,10 +41,12 @@ export function SignupForm({
   const onSubmit = async (data: SignUpFormValues) => {
     const { fullname, username, email, password } = data;
 
-    // TODO: Call API to register user
-    await signUp(username, password, email, fullname);
-
-    navigate("/signin");
+    try {
+      await signUp(username, password, email, fullname);
+      navigate("/signin");
+    } catch {
+      // Error toast is already handled in useAuthStore.signUp
+    }
   };
 
   return (
