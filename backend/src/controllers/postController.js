@@ -3,11 +3,45 @@ import Post from "../models/Post.js";
 import cloudinary from "../libs/cloudinary.js";
 import { isValidObjectIdString } from "../utils/friendHelper.js";
 
+const VALID_VISIBILITIES = ["public", "private", "friends"];
+
+const tryJson = (str, fallback) => {
+  try {
+    return JSON.parse(str);
+  } catch {
+    return fallback;
+  }
+};
+
+const parseTags = (raw) => {
+  if (Array.isArray(raw)) return raw.map(String).filter(Boolean);
+  if (typeof raw !== "string" || !raw.trim()) return [];
+  const parsed = raw.trim().startsWith("[") ? tryJson(raw, []) : raw.split(",");
+  return Array.isArray(parsed) ? parsed.map((t) => String(t).trim()).filter(Boolean) : [];
+};
+
+const parseLocation = (raw) =>
+  !raw ? null : typeof raw === "string" ? tryJson(raw, { name: raw.trim() }) : raw;
+
+const destroyCloudinaryMedia = (items) =>
+  Promise.allSettled(
+    items.map((m) =>
+      cloudinary.uploader.destroy(m.publicId, { resource_type: m.type }),
+    ),
+  );
+
 export const createPost = async (req, res) => {
+  const files = req.files || [];
+  let uploadedMedia = [];
   try {
     const { caption, location, tags, visibility } = req.body;
     const userId = req.user._id;
-    const files = req.files || [];
+    const resolvedVisibility = visibility || "public";
+
+    if (!VALID_VISIBILITIES.includes(resolvedVisibility)) {
+      await Promise.all(files.map((f) => fs.unlink(f.path).catch(() => {})));
+      return res.status(400).json({ message: "visibility không hợp lệ" });
+    }
 
     // Check if post is not empty
     if ((!caption || caption.trim() === "") && files.length === 0) {
@@ -16,17 +50,28 @@ export const createPost = async (req, res) => {
       });
     }
 
-    // Upload files to Cloudinary
-    let uploadResults = [];
+    // Upload files to Cloudinary (rollback succeeded ones if any upload fails)
     if (files.length > 0) {
       try {
-        const uploadPromises = files.map((file) =>
-          cloudinary.uploader.upload(file.path, {
-            folder: "social_media_posts",
-            resource_type: "auto",
-          }),
+        const settled = await Promise.allSettled(
+          files.map((file) =>
+            cloudinary.uploader.upload(file.path, {
+              folder: "social_media_posts",
+              resource_type: "auto",
+            }),
+          ),
         );
-        uploadResults = await Promise.all(uploadPromises);
+        uploadedMedia = settled
+          .filter((r) => r.status === "fulfilled")
+          .map((r) => ({
+            url: r.value.secure_url,
+            type: r.value.resource_type,
+            publicId: r.value.public_id,
+          }));
+        const failed = settled.find((r) => r.status === "rejected");
+        if (failed) {
+          throw failed.reason;
+        }
       } finally {
         await Promise.all(
           files.map((file) => fs.unlink(file.path).catch(() => {})),
@@ -34,13 +79,8 @@ export const createPost = async (req, res) => {
       }
     }
 
-    const media = uploadResults.map((r) => ({
-      url: r.secure_url,
-      type: r.resource_type,
-      publicId: r.public_id,
-    }));
-    const hasImage = media.some((m) => m.type === "image");
-    const hasVideo = media.some((m) => m.type === "video");
+    const hasImage = uploadedMedia.some((m) => m.type === "image");
+    const hasVideo = uploadedMedia.some((m) => m.type === "video");
     const mediaType =
       hasImage && hasVideo
         ? "mixed"
@@ -53,11 +93,11 @@ export const createPost = async (req, res) => {
     const newPost = await Post.create({
       userId,
       caption,
-      media,
+      media: uploadedMedia,
       mediaType,
-      location,
-      tags,
-      visibility: visibility || "public",
+      location: parseLocation(location),
+      tags: parseTags(tags),
+      visibility: resolvedVisibility,
     });
 
     return res.status(201).json({
@@ -65,6 +105,9 @@ export const createPost = async (req, res) => {
       post: newPost,
     });
   } catch (error) {
+    if (uploadedMedia.length > 0) {
+      await destroyCloudinaryMedia(uploadedMedia);
+    }
     console.log("Error when create post", error);
     return res.status(500).json({ message: "System error" });
   }
@@ -78,6 +121,10 @@ export const updatePost = async (req, res) => {
 
     if (!isValidObjectIdString(postId)) {
       return res.status(400).json({ message: "ID bài đăng không hợp lệ" });
+    }
+
+    if (visibility !== undefined && !VALID_VISIBILITIES.includes(visibility)) {
+      return res.status(400).json({ message: "visibility không hợp lệ" });
     }
 
     const post = await Post.findById(postId);
@@ -129,11 +176,7 @@ export const deletePost = async (req, res) => {
         .json({ message: "Bạn không có quyền xóa bài đăng" });
     }
 
-    await Promise.all(
-      (post.media || []).map((m) =>
-        cloudinary.uploader.destroy(m.publicId, { resource_type: m.type }),
-      ),
-    );
+    await destroyCloudinaryMedia(post.media || []);
 
     await Post.findByIdAndDelete(postId);
 

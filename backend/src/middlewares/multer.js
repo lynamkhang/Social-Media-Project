@@ -25,8 +25,8 @@ const storage = multer.diskStorage({
 
 // File filter to accept only images and videos
 const fileFilter = (req, file, cb) => {
-  const allowedImageTypes = /jpeg|jpg|png|gif|webp/;
-  const allowedVideoTypes = /mp4|mov|avi|mkv|webm/;
+  const allowedImageTypes = /^(jpeg|jpg|png|gif|webp)$/;
+  const allowedVideoTypes = /^(mp4|mov|avi|mkv|webm)$/;
 
   const extname = path.extname(file.originalname).toLowerCase();
   const mimetype = file.mimetype;
@@ -50,7 +50,8 @@ const upload = multer({
   storage,
   fileFilter,
   limits: {
-    fileSize: 50 * 1024 * 1024, // 50MB limit
+    fileSize: 20 * 1024 * 1024, // 20MB per file
+    files: 10,
   },
 });
 
