@@ -1,7 +1,7 @@
 import fs from "fs/promises";
 import Post from "../models/Post.js";
-import PostMedia from "../models/PostMedia.js";
 import cloudinary from "../libs/cloudinary.js";
+import { isValidObjectIdString } from "../utils/friendHelper.js";
 
 export const createPost = async (req, res) => {
   try {
@@ -34,45 +34,31 @@ export const createPost = async (req, res) => {
       }
     }
 
-    // Determine media type
-    const mediaTypes = uploadResults.map((result) => result.resource_type);
-    const hasImage = mediaTypes.includes("image");
-    const hasVideo = mediaTypes.includes("video");
-    let mediaType = "image";
-    if (hasImage && hasVideo) mediaType = "mixed";
-    else if (hasVideo) mediaType = "video";
+    const media = uploadResults.map((r) => ({
+      url: r.secure_url,
+      type: r.resource_type,
+      publicId: r.public_id,
+    }));
+    const hasImage = media.some((m) => m.type === "image");
+    const hasVideo = media.some((m) => m.type === "video");
+    const mediaType =
+      hasImage && hasVideo
+        ? "mixed"
+        : hasVideo
+          ? "video"
+          : hasImage
+            ? "image"
+            : "none";
 
-    // Create post
-    const newPost = new Post({
+    const newPost = await Post.create({
       userId,
       caption,
-      mediaUrls: uploadResults.map((result) => result.secure_url),
+      media,
       mediaType,
       location,
       tags,
       visibility: visibility || "public",
     });
-
-    await newPost.save();
-
-    // Create PostMedia entries for each uploaded file
-    if (uploadResults.length > 0) {
-      const mediaEntries = uploadResults.map((result, index) => ({
-        postId: newPost._id,
-        mediaUrl: result.secure_url,
-        mediaType: result.resource_type,
-        order: index,
-        metadata: {
-          publicId: result.public_id,
-          width: result.width,
-          height: result.height,
-          format: result.format,
-          duration: result.duration || null,
-        },
-      }));
-
-      await PostMedia.insertMany(mediaEntries);
-    }
 
     return res.status(201).json({
       message: "Post created successfully",
@@ -89,6 +75,10 @@ export const updatePost = async (req, res) => {
     const { postId } = req.params;
     const { caption, location, tags, visibility } = req.body;
     const userId = req.user._id;
+
+    if (!isValidObjectIdString(postId)) {
+      return res.status(400).json({ message: "ID bài đăng không hợp lệ" });
+    }
 
     const post = await Post.findById(postId);
 
@@ -123,6 +113,10 @@ export const deletePost = async (req, res) => {
     const { postId } = req.params;
     const userId = req.user._id;
 
+    if (!isValidObjectIdString(postId)) {
+      return res.status(400).json({ message: "ID bài đăng không hợp lệ" });
+    }
+
     const post = await Post.findById(postId);
 
     if (!post) {
@@ -135,18 +129,11 @@ export const deletePost = async (req, res) => {
         .json({ message: "Bạn không có quyền xóa bài đăng" });
     }
 
-    const mediaEntries = await PostMedia.find({ postId });
-
-    const deletePromises = mediaEntries.map((media) => {
-      const publicId = media.metadata.publicId;
-      return cloudinary.uploader.destroy(publicId, {
-        resource_type: media.mediaType,
-      });
-    });
-
-    await Promise.all(deletePromises);
-
-    await PostMedia.deleteMany({ postId });
+    await Promise.all(
+      (post.media || []).map((m) =>
+        cloudinary.uploader.destroy(m.publicId, { resource_type: m.type }),
+      ),
+    );
 
     await Post.findByIdAndDelete(postId);
 
@@ -159,24 +146,39 @@ export const deletePost = async (req, res) => {
 
 export const getPosts = async (req, res) => {
   try {
+    const userId = req.user._id;
+    const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 50);
+    const { cursor } = req.query;
+
+    // ponytail: basic public + own feed; add friends-visibility filter once Friend/Follow model is finalized
+    const query = {
+      isArchived: false,
+      $or: [{ visibility: "public" }, { userId }],
+    };
+
+    if (cursor) {
+      const cursorDate = new Date(cursor);
+      if (Number.isNaN(cursorDate.getTime())) {
+        return res.status(400).json({ message: "Cursor không hợp lệ" });
+      }
+      query.createdAt = { $lt: cursorDate };
+    }
+
+    const posts = await Post.find(query)
+      .sort({ createdAt: -1 })
+      .limit(limit + 1)
+      .populate("userId", "username fullName avatarUrl")
+      .lean();
+
+    let nextCursor = null;
+    if (posts.length > limit) {
+      nextCursor = posts[posts.length - 1].createdAt.toISOString();
+      posts.pop();
+    }
+
+    return res.status(200).json({ posts, nextCursor });
   } catch (error) {
     console.log("Error when get post", error);
-    return res.status(500).json({ message: "System error" });
-  }
-};
-
-export const getPostById = async (req, res) => {
-  try {
-  } catch (error) {
-    console.log("Error when get post by id", error);
-    return res.status(500).json({ message: "System error" });
-  }
-};
-
-export const getPostByUserId = async (req, res) => {
-  try {
-  } catch (error) {
-    console.log("Error when get post by userId", error);
     return res.status(500).json({ message: "System error" });
   }
 };

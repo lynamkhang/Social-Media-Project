@@ -12,14 +12,20 @@ const postSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
-    mediaUrls: {
-      type: [String],
+    media: {
+      type: [
+        {
+          url: { type: String, required: true },
+          type: { type: String, enum: ["image", "video"], required: true },
+          publicId: { type: String, required: true },
+        },
+      ],
       default: [],
     },
     mediaType: {
       type: String,
-      enum: ["image", "video", "mixed"],
-      required: true,
+      enum: ["none", "image", "video", "mixed"],
+      default: "none",
     },
     location: {
       type: Object,
