@@ -2,6 +2,23 @@ import User from "../models/User.js";
 import Follow from "../models/Follow.js";
 import mongoose from "mongoose";
 
+const pickPublicUser = (u) => ({
+  _id: u._id,
+  username: u.username,
+  fullName: u.fullName,
+  bio: u.bio,
+  avatarUrl: u.avatarUrl,
+  coverPhotoUrl: u.coverPhotoUrl,
+  gender: u.gender,
+  interests: u.interests,
+  location: u.location,
+  isVerified: u.isVerified,
+  isPrivate: u.isPrivate,
+  followersCount: u.followersCount,
+  followingCount: u.followingCount,
+  createdAt: u.createdAt,
+});
+
 export const authMe = async (req, res) => {
   try {
     const user = req.user; //Get from authMiddleware
@@ -54,7 +71,7 @@ export const getUserProfile = async (req, res) => {
     }
 
     return res.status(200).json({
-      user,
+      user: isOwnProfile ? user : pickPublicUser(user),
       isFollowing: !!isFollowing,
       isOwnProfile,
     });

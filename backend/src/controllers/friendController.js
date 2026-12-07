@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import Friend from "../models/Friend.js";
 import User from "../models/User.js";
 import FriendRequest from "../models/FriendRequest.js";
+import { isValidObjectIdString } from "../utils/friendHelper.js";
 
 export const sendFriendRequest = async (req, res) => {
   try {
@@ -72,6 +73,10 @@ export const acceptFriendRequest = async (req, res) => {
     const { requestId } = req.params;
     const userId = req.user._id;
 
+    if (!isValidObjectIdString(requestId)) {
+      return res.status(400).json({ message: "ID lời mời không hợp lệ" });
+    }
+
     const request = await FriendRequest.findById(requestId);
 
     if (!request) {
@@ -115,6 +120,10 @@ export const declineFriendRequest = async (req, res) => {
   try {
     const { requestId } = req.params;
     const userId = req.user._id;
+
+    if (!isValidObjectIdString(requestId)) {
+      return res.status(400).json({ message: "ID lời mời không hợp lệ" });
+    }
 
     const request = await FriendRequest.findById(requestId);
 
@@ -285,6 +294,11 @@ export const unfriend = async (req, res) => {
   try {
     const userId = req.user._id.toString();
     const { friendId } = req.params;
+
+    if (!isValidObjectIdString(friendId)) {
+      return res.status(400).json({ message: "ID bạn bè không hợp lệ" });
+    }
+
     const [userA, userB] =
       userId < friendId ? [userId, friendId] : [friendId, userId];
     const deleted = await Friend.findOneAndDelete({ userA, userB });
