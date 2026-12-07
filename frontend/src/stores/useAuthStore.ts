@@ -93,14 +93,8 @@ export const useAuthStore = create<AuthState>()(
       refresh: async () => {
         try {
           set({ loading: true });
-          const { user, fetchMe, setAccessToken } = get();
           const accessToken = await authService.refresh();
-
-          setAccessToken(accessToken);
-
-          if (!user) {
-            await fetchMe();
-          }
+          get().setAccessToken(accessToken);
         } catch (error) {
           console.error("Refresh token error:", error);
           toast.error("Session expired. Please sign in again.");

@@ -3,22 +3,22 @@ import { useEffect, useState } from "react";
 import { Navigate, Outlet } from "react-router";
 
 const ProtectedRoute = () => {
-  const { accessToken, user, loading, refresh, fetchMe } = useAuthStore();
+  const { accessToken, loading } = useAuthStore();
   const [starting, setStarting] = useState(true);
 
-  const init = async () => {
-    if (!accessToken) {
-      await refresh();
-    }
-
-    if (accessToken && !user) {
-      await fetchMe();
-    }
-
-    setStarting(false);
-  };
-
   useEffect(() => {
+    const init = async () => {
+      if (!useAuthStore.getState().accessToken) {
+        await useAuthStore.getState().refresh();
+      }
+
+      if (useAuthStore.getState().accessToken) {
+        await useAuthStore.getState().fetchMe();
+      }
+
+      setStarting(false);
+    };
+
     init();
   }, []);
 
