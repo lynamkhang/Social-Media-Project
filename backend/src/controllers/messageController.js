@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import Conversation from "../models/Conversation.js";
 import Message from "../models/Message.js";
 import { updateConversationAfterCreateMessage } from "../utils/messageHelper.js";
+import { isFriend, isValidObjectIdString } from "../utils/friendHelper.js";
 
 const VALID_MESSAGE_TYPES = ["text", "image", "video"];
 
@@ -31,11 +32,9 @@ const createMessageAndUpdateConversation = async ({
     mediaUrls: hasMedia ? mediaUrls : [],
   });
 
-  updateConversationAfterCreateMessage(conversation, message, senderId);
-
-  // Chạy song song 2 thao tác DB độc lập để giảm latency
+  // Chạy song song 2 thao tác DB độc lập để giảm latency (atomic $inc cho unreadCounts)
   await Promise.all([
-    conversation.save(),
+    updateConversationAfterCreateMessage(conversation, message, senderId),
     message.populate("senderId", "fullName avatarUrl username"),
   ]);
 
@@ -78,8 +77,23 @@ export const sendDirectMessage = async (req, res) => {
           message: "Bạn không có quyền gửi tin nhắn trong cuộc trò chuyện này",
         });
       }
+
+      // The friendship must be checked against the real other participant,
+      // not against whatever recipientId the client sent.
+      const otherParticipant = conversation.participants.find(
+        (p) => p.userId.toString() !== senderId.toString()
+      );
+
+      if (
+        !otherParticipant ||
+        !(await isFriend(senderId, otherParticipant.userId))
+      ) {
+        return res
+          .status(403)
+          .json({ message: "Bạn chưa kết bạn với người này" });
+      }
     } else {
-      if (!recipientId || !mongoose.Types.ObjectId.isValid(recipientId)) {
+      if (!isValidObjectIdString(recipientId)) {
         return res
           .status(400)
           .json({ message: "ID người nhận không hợp lệ hoặc bị thiếu" });

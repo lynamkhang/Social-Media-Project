@@ -19,10 +19,25 @@ export const createConversation = async (req, res) => {
         .json({ message: "Tên nhóm và danh sách thành viên là bắt buộc" });
     }
 
+    if (type !== "direct" && type !== "group") {
+      return res
+        .status(400)
+        .json({ message: "Conversation type không hợp lệ" });
+    }
+
+    // checkFriendship has already validated every id; remove duplicates here
+    const uniqueMemberIds = [...new Set(memberIds.map(String))];
+
+    if (type === "direct" && uniqueMemberIds.length !== 1) {
+      return res.status(400).json({
+        message: "Cuộc trò chuyện trực tiếp phải có đúng 1 người nhận",
+      });
+    }
+
     let conversation;
 
     if (type === "direct") {
-      const participantId = memberIds[0];
+      const participantId = uniqueMemberIds[0];
 
       conversation = await Conversation.findOne({
         type: "direct",
@@ -43,7 +58,10 @@ export const createConversation = async (req, res) => {
     if (type === "group") {
       conversation = new Conversation({
         type: "group",
-        participants: [{ userId }, ...memberIds.map((id) => ({ userId: id }))],
+        participants: [
+          { userId },
+          ...uniqueMemberIds.map((id) => ({ userId: id })),
+        ],
         group: { name, createdBy: userId },
         lastMessageAt: new Date(),
       });
@@ -181,6 +199,39 @@ export const getMessages = async (req, res) => {
     });
   } catch (error) {
     console.error("Lỗi xảy ra khi lấy messages", error);
+    return res.status(500).json({ message: "Lỗi hệ thống" });
+  }
+};
+
+export const markAsRead = async (req, res) => {
+  try {
+    const { conversationId } = req.params;
+    const userId = req.user._id;
+
+    if (!mongoose.Types.ObjectId.isValid(conversationId)) {
+      return res
+        .status(400)
+        .json({ message: "ID cuộc trò chuyện không hợp lệ" });
+    }
+
+    const updated = await Conversation.findOneAndUpdate(
+      { _id: conversationId, "participants.userId": userId },
+      {
+        $set: { [`unreadCounts.${userId.toString()}`]: 0 },
+        $addToSet: { seenBy: userId },
+      },
+      { new: true },
+    ).select("_id unreadCounts seenBy");
+
+    if (!updated) {
+      return res.status(404).json({
+        message: "Không tìm thấy cuộc trò chuyện hoặc bạn không có quyền",
+      });
+    }
+
+    return res.status(200).json({ conversation: updated });
+  } catch (error) {
+    console.error("Lỗi khi đánh dấu đã đọc", error);
     return res.status(500).json({ message: "Lỗi hệ thống" });
   }
 };
