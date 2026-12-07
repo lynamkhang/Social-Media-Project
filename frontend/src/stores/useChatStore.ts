@@ -10,15 +10,18 @@ export const useChatStore = create<ChatState>()(
       conversations: [],
       messages: {},
       activeConversationId: null,
+      draftConversation: null,
       convoLoading: false,
       messageLoading: false,
 
       setActiveConversation: (id) => set({ activeConversationId: id }),
+      setDraftConversation: (convo) => set({ draftConversation: convo }),
       reset: () => {
         set({
           conversations: [],
           messages: {},
           activeConversationId: null,
+          draftConversation: null,
           convoLoading: false,
           messageLoading: false,
         });

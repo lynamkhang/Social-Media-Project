@@ -31,11 +31,13 @@ export interface ChatState {
     nextCursor?: string | null,
   }>;
   activeConversationId: string | null;
+  draftConversation: Conversation | null;
   convoLoading: boolean;
   messageLoading: boolean;
   reset: () => void;
 
   setActiveConversation: (id: string | null) => void;
+  setDraftConversation: (convo: Conversation | null) => void;
   fetchConversations: () => Promise<void>;
   fetchMessages: (conversationId?: string) => Promise<void>;
 }

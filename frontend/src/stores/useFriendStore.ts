@@ -1,0 +1,109 @@
+import { create } from "zustand";
+import { toast } from "sonner";
+import { friendService } from "@/services/friendService";
+import type { FriendState } from "@/types/friend";
+
+export const useFriendStore = create<FriendState>((set, get) => ({
+  friends: [],
+  receivedRequests: [],
+  sentRequests: [],
+  suggestions: [],
+  loading: false,
+
+  fetchFriends: async () => {
+    try {
+      set({ loading: true });
+      const friends = await friendService.getAllFriends();
+      set({ friends: friends ?? [] });
+    } catch (error) {
+      console.error("Fetch friends error:", error);
+      toast.error("Không thể tải danh sách bạn bè");
+    } finally {
+      set({ loading: false });
+    }
+  },
+
+  fetchRequests: async () => {
+    try {
+      set({ loading: true });
+      const { sent, received } = await friendService.getFriendRequests();
+      set({ sentRequests: sent ?? [], receivedRequests: received ?? [] });
+    } catch (error) {
+      console.error("Fetch requests error:", error);
+      toast.error("Không thể tải lời mời kết bạn");
+    } finally {
+      set({ loading: false });
+    }
+  },
+
+  fetchSuggestions: async () => {
+    try {
+      set({ loading: true });
+      const suggestions = await friendService.getSuggestions();
+      set({ suggestions: suggestions ?? [] });
+    } catch (error) {
+      console.error("Fetch suggestions error:", error);
+      toast.error("Không thể tải gợi ý bạn bè");
+    } finally {
+      set({ loading: false });
+    }
+  },
+
+  sendRequest: async (toUserId, message) => {
+    try {
+      const { request } = await friendService.sendRequest(toUserId, message);
+      set({
+        suggestions: get().suggestions.filter((u) => u._id !== toUserId),
+        sentRequests: [request, ...get().sentRequests],
+      });
+      toast.success("Đã gửi lời mời kết bạn");
+    } catch (error) {
+      console.error("Send request error:", error);
+      toast.error("Gửi lời mời thất bại");
+    }
+  },
+
+  acceptRequest: async (requestId) => {
+    try {
+      const { newFriend } = await friendService.acceptRequest(requestId);
+      set({
+        receivedRequests: get().receivedRequests.filter(
+          (r) => r._id !== requestId
+        ),
+        friends: newFriend ? [newFriend, ...get().friends] : get().friends,
+      });
+      toast.success("Đã chấp nhận lời mời kết bạn");
+    } catch (error) {
+      console.error("Accept request error:", error);
+      toast.error("Chấp nhận lời mời thất bại");
+    }
+  },
+
+  declineRequest: async (requestId) => {
+    try {
+      await friendService.declineRequest(requestId);
+      set({
+        receivedRequests: get().receivedRequests.filter(
+          (r) => r._id !== requestId
+        ),
+      });
+      toast.success("Đã từ chối lời mời");
+    } catch (error) {
+      console.error("Decline request error:", error);
+      toast.error("Từ chối lời mời thất bại");
+    }
+  },
+
+  unfriend: async (friendId) => {
+    try {
+      await friendService.unfriend(friendId);
+      set({
+        friends: get().friends.filter((f) => f._id !== friendId),
+      });
+      toast.success("Đã hủy kết bạn");
+    } catch (error) {
+      console.error("Unfriend error:", error);
+      toast.error("Hủy kết bạn thất bại");
+    }
+  },
+}));
