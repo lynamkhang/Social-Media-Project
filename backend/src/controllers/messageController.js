@@ -5,6 +5,16 @@ import { updateConversationAfterCreateMessage } from "../utils/messageHelper.js"
 import { isFriend, isValidObjectIdString } from "../utils/friendHelper.js";
 
 const VALID_MESSAGE_TYPES = ["text", "image", "video"];
+const MAX_MEDIA_URLS = 10;
+
+const isAllowedMediaUrl = (url) => {
+  const cloud = process.env.CLOUDINARY_CLOUD_NAME;
+  return (
+    typeof url === "string" &&
+    Boolean(cloud) &&
+    url.startsWith(`https://res.cloudinary.com/${cloud}/`)
+  );
+};
 
 const createMessageAndUpdateConversation = async ({
   conversation,
@@ -13,8 +23,17 @@ const createMessageAndUpdateConversation = async ({
   messageType = "text",
   mediaUrls = [],
 }) => {
-  const trimmedContent = content?.trim() || "";
-  const hasMedia = Array.isArray(mediaUrls) && mediaUrls.length > 0;
+  const trimmedContent = typeof content === "string" ? content.trim() : "";
+
+  if (mediaUrls !== undefined && !Array.isArray(mediaUrls)) {
+    return { error: { status: 400, message: "mediaUrls phải là một mảng" } };
+  }
+
+  const hasMedia = mediaUrls.length > 0;
+
+  if (hasMedia && (mediaUrls.length > MAX_MEDIA_URLS || !mediaUrls.every(isAllowedMediaUrl))) {
+    return { error: { status: 400, message: "mediaUrls không hợp lệ" } };
+  }
 
   if (!trimmedContent && !hasMedia) {
     return { error: { status: 400, message: "Tin nhắn không được để trống" } };
