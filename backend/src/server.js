@@ -1,5 +1,5 @@
+import "dotenv/config";
 import express from "express";
-import dotenv from "dotenv";
 import { connectDB } from "./libs/db.js";
 import authRoute from "./routes/authRoute.js";
 import userRoute from "./routes/userRoute.js";
@@ -11,8 +11,7 @@ import cookieParser from "cookie-parser";
 import { protectedRoute } from "./middlewares/authMiddleware.js";
 import { errorHandler, notFound } from "./middlewares/errorHandler.js";
 import cors from "cors";
-
-dotenv.config();
+import { app, server } from "./socket/index.js";
 
 const REQUIRED_ENV = [
   "MONGODB_CONNECTIONSTRING",
@@ -21,11 +20,12 @@ const REQUIRED_ENV = [
 ];
 const missingEnv = REQUIRED_ENV.filter((key) => !process.env[key]);
 if (missingEnv.length > 0) {
-  console.error(`Missing required environment variables: ${missingEnv.join(", ")}`);
+  console.error(
+    `Missing required environment variables: ${missingEnv.join(", ")}`,
+  );
   process.exit(1);
 }
 
-const app = express();
 const PORT = process.env.PORT || 5001;
 app.set("trust proxy", 1);
 
@@ -50,7 +50,7 @@ app.use(notFound);
 app.use(errorHandler);
 
 connectDB().then(() => {
-  app.listen(PORT, () => {
+  server.listen(PORT, () => {
     console.log(`server started ${PORT}`);
   });
 });

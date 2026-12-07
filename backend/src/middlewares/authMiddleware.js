@@ -1,10 +1,14 @@
 import jwt from "jsonwebtoken";
 import User from "../models/User.js";
 
-//authorization
+export const verifyUserFromToken = async (token) => {
+  const decoded = jwt.verify(token, process.env.ACCESS_TOKEN_SECRET);
+  return User.findById(decoded.userId).select("-passwordHash");
+};
+
+// authorization
 export const protectedRoute = async (req, res, next) => {
   try {
-    //Get token from header
     const authHeader = req.headers["authorization"];
     const token = authHeader && authHeader.split(" ")[1];
 
@@ -12,10 +16,9 @@ export const protectedRoute = async (req, res, next) => {
       return res.status(401).json({ message: "Access token not found" });
     }
 
-    //Confirm valid token
-    let decodedUser;
+    let user;
     try {
-      decodedUser = jwt.verify(token, process.env.ACCESS_TOKEN_SECRET);
+      user = await verifyUserFromToken(token);
     } catch (err) {
       console.error(err);
       return res
@@ -23,16 +26,10 @@ export const protectedRoute = async (req, res, next) => {
         .json({ message: "Access token expired or incorrect" });
     }
 
-    //Find user
-    const user = await User.findById(decodedUser.userId).select(
-      "-passwordHash"
-    );
-
     if (!user) {
       return res.status(404).json({ message: "User not found." });
     }
 
-    //Return user to req
     req.user = user;
     return next();
   } catch (error) {
