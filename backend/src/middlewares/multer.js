@@ -1,10 +1,18 @@
 import multer from "multer";
 import path from "path";
+import fs from "fs";
+import { fileURLToPath } from "url";
+
+// backend/uploads — resolved from this file so it does not depend on the
+// directory the server is started from. Multer does NOT create the folder
+// when `destination` is a function, so we create it once at startup.
+const UPLOAD_DIR = fileURLToPath(new URL("../../uploads", import.meta.url));
+fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 
 // Configure storage
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
-    cb(null, "uploads/"); // temporary folder
+    cb(null, UPLOAD_DIR); // temporary folder
   },
   filename: (req, file, cb) => {
     const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1e9);
@@ -31,7 +39,9 @@ const fileFilter = (req, file, cb) => {
   if (isImage || isVideo) {
     cb(null, true);
   } else {
-    cb(new Error("Only image and video files are allowed!"), false);
+    const error = new Error("Only image and video files are allowed!");
+    error.status = 400; // handled by middlewares/errorHandler.js
+    cb(error, false);
   }
 };
 

@@ -9,9 +9,21 @@ import conversationRoute from "./routes/conversationRoute.js";
 import postRoute from "./routes/postRoute.js";
 import cookieParser from "cookie-parser";
 import { protectedRoute } from "./middlewares/authMiddleware.js";
+import { errorHandler, notFound } from "./middlewares/errorHandler.js";
 import cors from "cors";
 
 dotenv.config();
+
+const REQUIRED_ENV = [
+  "MONGODB_CONNECTIONSTRING",
+  "ACCESS_TOKEN_SECRET",
+  "CLIENT_URL",
+];
+const missingEnv = REQUIRED_ENV.filter((key) => !process.env[key]);
+if (missingEnv.length > 0) {
+  console.error(`Missing required environment variables: ${missingEnv.join(", ")}`);
+  process.exit(1);
+}
 
 const app = express();
 const PORT = process.env.PORT || 5001;
@@ -31,6 +43,10 @@ app.use("/api/friends", friendRoute);
 app.use("/api/messages", messageRoute);
 app.use("/api/conversations", conversationRoute);
 app.use("/api/posts", postRoute);
+
+//must be registered after all routes
+app.use(notFound);
+app.use(errorHandler);
 
 connectDB().then(() => {
   app.listen(PORT, () => {
