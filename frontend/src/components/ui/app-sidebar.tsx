@@ -1,18 +1,15 @@
 import * as React from "react";
-import { Search, X } from "lucide-react";
+import { Plus, Search, X } from "lucide-react";
 
-import { NavUser } from "@/components/ui/nav-user";
 import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
-  SidebarGroup,
   SidebarHeader,
   SidebarInput,
   SidebarMenu,
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
-import CreateNewChat from "../chat/CreateNewChat";
 import AllChatList from "../chat/AllChatList";
 
 type ChatFilter = "all" | "unread" | "group";
@@ -45,7 +42,14 @@ export function AppSidebar({
                 UITChat
               </a>
               <div className="flex items-center gap-2">
-                <CreateNewChat />
+                <button
+                  type="button"
+                  title="Tạo cuộc trò chuyện mới"
+                  aria-label="Tạo cuộc trò chuyện mới"
+                  className="flex size-8 items-center justify-center rounded-full text-white transition-colors hover:bg-blue-500 cursor-pointer"
+                >
+                  <Plus className="size-5" />
+                </button>
               </div>
             </div>
           </SidebarMenuItem>

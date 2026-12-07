@@ -1,7 +1,7 @@
 import { Link, useLocation } from "react-router";
-import { MessageCircle, House, Users } from "lucide-react";
+import { MessageCircle, House, Users, Search } from "lucide-react";
 import { useAuthStore } from "@/stores/useAuthStore";
-import SearchBar from "../ui/searchbar";
+import { Input } from "../ui/input";
 import Signout from "../auth/Signout";
 import UserAvatar from "../profile/UserAvatar";
 
@@ -22,8 +22,13 @@ const Topbar = () => {
           </Link>
 
           {/* Search bar */}
-          <div className="flex-1 max-w-md">
-            <SearchBar />
+          <div className="relative flex-1 max-w-md mx-8">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-gray-400" />
+            <Input
+              type="text"
+              placeholder="Tìm kiếm trên UITSocial"
+              className="pl-9 rounded-full border-gray-300 focus-visible:ring-blue-500"
+            />
           </div>
         </div>
         {/* Navigation Icons */}
