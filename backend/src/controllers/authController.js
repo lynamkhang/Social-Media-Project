@@ -5,43 +5,60 @@ import crypto from "crypto";
 import Session from "../models/Session.js";
 
 const ACCESS_TOKEN_TTL = "15m";
-const REFRESH_TOKEN_TTL = 14 * 24 * 60 * 60 * 1000; //14 days
+const REFRESH_TOKEN_TTL = 14 * 24 * 60 * 60 * 1000; // 14 days
+const REFRESH_COOKIE_OPTIONS = {
+  httpOnly: true,
+  secure: true,
+  sameSite: "none",
+};
+
+const hashToken = (token) =>
+  crypto.createHash("sha256").update(token).digest("hex");
 
 export const signUp = async (req, res) => {
   try {
-    const { username, email, password, fullName } = req.body;
+    const { username, email, password, fullName } = req.body ?? {};
 
-    if (!username || !email || !password || !fullName) {
+    if (
+      typeof username !== "string" ||
+      typeof email !== "string" ||
+      typeof password !== "string" ||
+      typeof fullName !== "string" ||
+      !username.trim() ||
+      !email.trim() ||
+      !password ||
+      !fullName.trim()
+    ) {
       return res.status(400).json({
         message: "Please provide all required fields",
       });
     }
 
+    const normalizedUsername = username.trim().toLowerCase();
+    const normalizedEmail = email.trim().toLowerCase();
+
     const existingUser = await User.findOne({
-      $or: [{ email }, { username }],
+      $or: [{ email: normalizedEmail }, { username: normalizedUsername }],
     });
 
     if (existingUser) {
       return res.status(409).json({
         message:
-          existingUser.email === email
+          existingUser.email === normalizedEmail
             ? "Email already registered"
             : "Username already taken",
       });
     }
 
-    //Password hasing
     const passwordHash = await bcrypt.hash(password, 10);
 
-    //Create new user
     await User.create({
-      username,
-      email,
+      username: normalizedUsername,
+      email: normalizedEmail,
       passwordHash,
-      fullName,
+      fullName: fullName.trim(),
     });
 
-    //return
     return res.sendStatus(204);
   } catch (error) {
     console.error("Error when calling signUp", error);
@@ -51,63 +68,49 @@ export const signUp = async (req, res) => {
 
 export const signIn = async (req, res) => {
   try {
-    //Get user input
-    const { identifier, password } = req.body;
+    const { identifier, password } = req.body ?? {};
 
-    if (!identifier || !password) {
+    if (
+      typeof identifier !== "string" ||
+      typeof password !== "string" ||
+      !identifier.trim() ||
+      !password
+    ) {
       return res.status(400).json({
         message: "Please provide all required fields",
       });
     }
 
-    //Get passworHash to compare with password - check both username and email
+    const normalized = identifier.trim().toLowerCase();
     const user = await User.findOne({
-      $or: [
-        { username: identifier.toLowerCase() },
-        { email: identifier.toLowerCase() },
-      ],
+      $or: [{ username: normalized }, { email: normalized }],
     });
 
-    if (!user) {
+    if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
       return res.status(401).json({
         message: "Username/email or password is incorrect",
       });
     }
 
-    const passwordCorrect = await bcrypt.compare(password, user.passwordHash);
-
-    if (!passwordCorrect) {
-      return res.status(401).json({
-        message: "username or password is incorrect",
-      });
-    }
-
-    //If correct, create accessToken with JWT
     const accessToken = jwt.sign(
       { userId: user._id },
       process.env.ACCESS_TOKEN_SECRET,
       { expiresIn: ACCESS_TOKEN_TTL }
     );
 
-    //Create refresh token
     const refreshToken = crypto.randomBytes(64).toString("hex");
 
-    //Create new session to store refresh token
     await Session.create({
       userId: user._id,
-      refreshToken,
+      refreshToken: hashToken(refreshToken),
       expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL),
     });
 
-    //return refresh token to cookie
     res.cookie("refreshToken", refreshToken, {
-      httpOnly: true,
-      secure: true,
-      sameSite: "none",
+      ...REFRESH_COOKIE_OPTIONS,
       maxAge: REFRESH_TOKEN_TTL,
     });
 
-    //return access token to res
     return res
       .status(200)
       .json({ message: `User ${user.username} has logged in!`, accessToken });
@@ -119,20 +122,16 @@ export const signIn = async (req, res) => {
 
 export const signOut = async (req, res) => {
   try {
-    //Get refresh token from cookie
     const token = req.cookies?.refreshToken;
 
     if (token) {
-      //Delete refresh token from session
-      await Session.deleteOne({ refreshToken: token });
-
-      //Delete refresh token from cookie
-      res.clearCookie("refreshToken");
+      await Session.deleteOne({ refreshToken: hashToken(token) });
+      res.clearCookie("refreshToken", REFRESH_COOKIE_OPTIONS);
     }
 
     return res.sendStatus(204);
   } catch (error) {
-    console.error("Error when calling signIn", error);
+    console.error("Error when calling signOut", error);
     return res.status(500).json({ message: "System error" });
   }
 };
@@ -144,17 +143,29 @@ export const refreshToken = async (req, res) => {
       return res.status(401).json({ message: "Unauthorized" });
     }
 
-    const session = await Session.findOne({ refreshToken: token });
+    const session = await Session.findOne({ refreshToken: hashToken(token) });
 
     if (!session) {
       return res.status(403).json({ message: "Token not valid or expires" });
     }
 
     if (session.expiresAt < new Date()) {
+      await Session.deleteOne({ _id: session._id });
+      res.clearCookie("refreshToken", REFRESH_COOKIE_OPTIONS);
       return res.status(403).json({ message: "Token expires" });
     }
 
-    //Create new access token
+    // Rotate refresh token on every refresh
+    const newRefreshToken = crypto.randomBytes(64).toString("hex");
+    session.refreshToken = hashToken(newRefreshToken);
+    session.expiresAt = new Date(Date.now() + REFRESH_TOKEN_TTL);
+    await session.save();
+
+    res.cookie("refreshToken", newRefreshToken, {
+      ...REFRESH_COOKIE_OPTIONS,
+      maxAge: REFRESH_TOKEN_TTL,
+    });
+
     const accessToken = jwt.sign(
       { userId: session.userId },
       process.env.ACCESS_TOKEN_SECRET,
