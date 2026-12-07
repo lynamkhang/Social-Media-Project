@@ -11,6 +11,9 @@ const api = axios.create({
       ? "http://localhost:5001/api"
       : "/api",
   withCredentials: true,
+  headers: {
+    "X-Requested-With": "XMLHttpRequest",
+  },
 });
 
 api.interceptors.request.use((config) => {

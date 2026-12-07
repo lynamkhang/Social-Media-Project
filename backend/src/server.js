@@ -27,6 +27,7 @@ if (missingEnv.length > 0) {
 
 const app = express();
 const PORT = process.env.PORT || 5001;
+app.set("trust proxy", 1);
 
 //middlewares
 app.use(express.json());
