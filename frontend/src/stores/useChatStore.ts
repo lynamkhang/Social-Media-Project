@@ -1,6 +1,7 @@
 import { chatService } from "@/services/chatService";
 import { useAuthStore } from "./useAuthStore";
-import type { Message } from "@/types/chat";
+import type { Conversation, Message } from "@/types/chat";
+import type { User } from "@/types/user";
 import type { ChatState } from "@/types/store";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
@@ -13,6 +14,43 @@ const normalizeSentMessage = (msg: Message): Message => ({
       : (msg.senderId as unknown as { _id: string })._id,
   isOwn: true,
 });
+
+const updateConversationsWithSent = (
+  conversations: Conversation[],
+  convoId: string,
+  sent: Message,
+  user: User | null,
+): Conversation[] => {
+  let target: Conversation | null = null;
+  const rest: Conversation[] = [];
+
+  for (const c of conversations) {
+    if (c._id === convoId) {
+      target = {
+        ...c,
+        seenBy: [],
+        lastMessageAt: sent.createdAt,
+        lastMessage: {
+          _id: sent._id,
+          content: sent.content,
+          createdAt: sent.createdAt,
+          senderId: user
+            ? {
+                _id: user._id,
+                username: user.username,
+                fullName: user.fullName,
+                avatarUrl: user.avatarUrl ?? null,
+              }
+            : { _id: sent.senderId },
+        },
+      };
+    } else {
+      rest.push(c);
+    }
+  }
+
+  return target ? [target, ...rest] : conversations;
+};
 
 export const useChatStore = create<ChatState>()(
   persist(
@@ -123,10 +161,11 @@ export const useChatStore = create<ChatState>()(
                 nextCursor: state.messages[convoId]?.nextCursor ?? null,
               },
             },
-            conversations: state.conversations.map((c) =>
-              c._id === convoId
-                ? { ...c, seenBy: [], lastMessageAt: sent.createdAt }
-                : c,
+            conversations: updateConversationsWithSent(
+              state.conversations,
+              convoId,
+              sent,
+              useAuthStore.getState().user,
             ),
           }));
 
@@ -157,10 +196,11 @@ export const useChatStore = create<ChatState>()(
                 nextCursor: state.messages[conversationId]?.nextCursor ?? null,
               },
             },
-            conversations: state.conversations.map((c) =>
-              c._id === conversationId
-                ? { ...c, seenBy: [], lastMessageAt: sent.createdAt }
-                : c,
+            conversations: updateConversationsWithSent(
+              state.conversations,
+              conversationId,
+              sent,
+              useAuthStore.getState().user,
             ),
           }));
         } catch (error) {
