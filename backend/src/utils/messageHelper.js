@@ -33,5 +33,42 @@ export const updateConversationAfterCreateMessage = (
     update.$inc = incUnread;
   }
 
-  return Conversation.updateOne({ _id: conversation._id }, update);
+  return Conversation.findByIdAndUpdate(conversation._id, update, {
+    new: true,
+  }).lean();
+};
+
+export const emitNewMessage = (io, conversation, message) => {
+  if (!conversation) return;
+
+  const participantIds = (conversation.participants || []).map((p) =>
+    (p.userId?._id ?? p.userId).toString(),
+  );
+  if (participantIds.length === 0) return;
+
+  const senderObj =
+    message.senderId && typeof message.senderId === "object"
+      ? {
+          _id: message.senderId._id,
+          username: message.senderId.username,
+          fullName: message.senderId.fullName,
+          avatarUrl: message.senderId.avatarUrl ?? null,
+        }
+      : { _id: message.senderId };
+
+  io.to(participantIds).emit("new-message", {
+    message,
+    conversation: {
+      _id: conversation._id,
+      lastMessage: {
+        _id: message._id,
+        content: message.content,
+        createdAt: message.createdAt,
+        senderId: senderObj,
+      },
+      lastMessageAt: conversation.lastMessageAt,
+      seenBy: conversation.seenBy ?? [],
+    },
+    unreadCounts: conversation.unreadCounts ?? {},
+  });
 };

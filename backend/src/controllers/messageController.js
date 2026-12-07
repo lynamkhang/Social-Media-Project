@@ -1,8 +1,12 @@
 import mongoose from "mongoose";
 import Conversation from "../models/Conversation.js";
 import Message from "../models/Message.js";
-import { updateConversationAfterCreateMessage } from "../utils/messageHelper.js";
+import {
+  emitNewMessage,
+  updateConversationAfterCreateMessage,
+} from "../utils/messageHelper.js";
 import { isFriend, isValidObjectIdString } from "../utils/friendHelper.js";
+import { io } from "../socket/index.js";
 
 const VALID_MESSAGE_TYPES = ["text", "image", "video"];
 const MAX_MEDIA_URLS = 10;
@@ -52,10 +56,12 @@ const createMessageAndUpdateConversation = async ({
   });
 
   // Chạy song song 2 thao tác DB độc lập để giảm latency (atomic $inc cho unreadCounts)
-  await Promise.all([
+  const [updatedConversation] = await Promise.all([
     updateConversationAfterCreateMessage(conversation, message, senderId),
     message.populate("senderId", "fullName avatarUrl username"),
   ]);
+
+  emitNewMessage(io, updatedConversation, message);
 
   return { message };
 };

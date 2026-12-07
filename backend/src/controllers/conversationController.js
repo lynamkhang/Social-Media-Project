@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import Conversation from "../models/Conversation.js";
 import Message from "../models/Message.js";
+import { io } from "../socket/index.js";
 
 export const createConversation = async (req, res) => {
   try {
@@ -221,7 +222,10 @@ export const markAsRead = async (req, res) => {
         $addToSet: { seenBy: userId },
       },
       { new: true },
-    ).select("_id unreadCounts seenBy");
+    )
+      .select("_id participants unreadCounts seenBy")
+      .populate("seenBy", "username fullName avatarUrl")
+      .lean();
 
     if (!updated) {
       return res.status(404).json({
@@ -229,7 +233,24 @@ export const markAsRead = async (req, res) => {
       });
     }
 
-    return res.status(200).json({ conversation: updated });
+    const participantIds = (updated.participants || []).map((p) =>
+      p.userId.toString(),
+    );
+    if (participantIds.length > 0) {
+      io.to(participantIds).emit("read-message", {
+        conversationId: updated._id.toString(),
+        seenBy: updated.seenBy ?? [],
+        unreadCounts: updated.unreadCounts ?? {},
+      });
+    }
+
+    return res.status(200).json({
+      conversation: {
+        _id: updated._id,
+        unreadCounts: updated.unreadCounts ?? {},
+        seenBy: updated.seenBy ?? [],
+      },
+    });
   } catch (error) {
     console.error("Lỗi khi đánh dấu đã đọc", error);
     return res.status(500).json({ message: "Lỗi hệ thống" });
