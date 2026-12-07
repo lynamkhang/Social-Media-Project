@@ -256,6 +256,16 @@
     box-shadow: var(--shadow-bubble);
   }
 
+  /* Scrollbar */
+  .beautiful-scrollbar {
+    scrollbar-width: thin;
+    scrollbar-color: #cbd5e1 transparent;
+  }
+
+  .dark .beautiful-scrollbar {
+    scrollbar-color: #475569 transparent;
+  }
+
   /* Animations */
   .transition-bounce {
     transition: var(--transition-bounce);

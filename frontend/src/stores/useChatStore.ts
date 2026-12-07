@@ -1,8 +1,18 @@
 import { chatService } from "@/services/chatService";
 import { useAuthStore } from "./useAuthStore";
+import type { Message } from "@/types/chat";
 import type { ChatState } from "@/types/store";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+
+const normalizeSentMessage = (msg: Message): Message => ({
+  ...msg,
+  senderId:
+    typeof msg.senderId === "string"
+      ? msg.senderId
+      : (msg.senderId as unknown as { _id: string })._id,
+  isOwn: true,
+});
 
 export const useChatStore = create<ChatState>()(
   persist(
@@ -84,6 +94,78 @@ export const useChatStore = create<ChatState>()(
           console.error("Lỗi xảy ra khi fetchMessages:", error);
         } finally {
           set({ messageLoading: false });
+        }
+      },
+      sendDirectMessage: async (recipientId, content, mediaUrls) => {
+        try {
+          const { activeConversationId, draftConversation } = get();
+          const isDraft =
+            !!draftConversation &&
+            activeConversationId === draftConversation._id;
+          const sent = normalizeSentMessage(
+            await chatService.sendDirectMessage(
+              recipientId,
+              content,
+              isDraft ? undefined : (activeConversationId ?? undefined),
+              mediaUrls,
+            ),
+          );
+          const convoId = sent.conversationId;
+
+          set((state) => ({
+            activeConversationId: convoId,
+            draftConversation: isDraft ? null : state.draftConversation,
+            messages: {
+              ...state.messages,
+              [convoId]: {
+                items: [...(state.messages[convoId]?.items ?? []), sent],
+                hasMore: state.messages[convoId]?.hasMore ?? false,
+                nextCursor: state.messages[convoId]?.nextCursor ?? null,
+              },
+            },
+            conversations: state.conversations.map((c) =>
+              c._id === convoId
+                ? { ...c, seenBy: [], lastMessageAt: sent.createdAt }
+                : c,
+            ),
+          }));
+
+          if (isDraft) {
+            await get().fetchConversations();
+          }
+        } catch (error) {
+          console.error("Lỗi xảy ra khi gửi tin nhắn trực tiếp:", error);
+          throw error;
+        }
+      },
+      sendGroupMessage: async (conversationId, content, mediaUrls) => {
+        try {
+          const sent = normalizeSentMessage(
+            await chatService.sendGroupMessage(
+              conversationId,
+              content,
+              mediaUrls,
+            ),
+          );
+
+          set((state) => ({
+            messages: {
+              ...state.messages,
+              [conversationId]: {
+                items: [...(state.messages[conversationId]?.items ?? []), sent],
+                hasMore: state.messages[conversationId]?.hasMore ?? false,
+                nextCursor: state.messages[conversationId]?.nextCursor ?? null,
+              },
+            },
+            conversations: state.conversations.map((c) =>
+              c._id === conversationId
+                ? { ...c, seenBy: [], lastMessageAt: sent.createdAt }
+                : c,
+            ),
+          }));
+        } catch (error) {
+          console.error("Lỗi xảy ra khi gửi tin nhắn nhóm:", error);
+          throw error;
         }
       },
     }),

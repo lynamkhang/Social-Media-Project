@@ -27,4 +27,32 @@ export const chatService = {
       cursor: res.data.nextCursor ?? null,
     };
   },
+
+  async sendDirectMessage(
+    recipientId: string,
+    content: string = "",
+    conversationId?: string,
+    mediaUrls?: string[],
+  ): Promise<Message> {
+    const res = await api.post("/messages/direct", {
+      recipientId,
+      content,
+      conversationId,
+      mediaUrls,
+    });
+    return res.data.data;
+  },
+
+  async sendGroupMessage(
+    conversationId: string,
+    content: string = "",
+    mediaUrls?: string[],
+  ): Promise<Message> {
+    const res = await api.post("/messages/group", {
+      conversationId,
+      content,
+      mediaUrls,
+    });
+    return res.data.data;
+  },
 };

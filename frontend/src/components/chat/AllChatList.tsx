@@ -8,9 +8,10 @@ import GroupChatCard from "./GroupChatCard";
 
 interface AllChatListProps {
   search?: string;
+  filter?: "all" | "unread" | "group";
 }
 
-const AllChatList = ({ search = "" }: AllChatListProps) => {
+const AllChatList = ({ search = "", filter = "all" }: AllChatListProps) => {
   const { conversations, convoLoading, fetchConversations } = useChatStore();
   const { friends, loading: friendsLoading, fetchFriends } = useFriendStore();
   const { user } = useAuthStore();
@@ -66,9 +67,13 @@ const AllChatList = ({ search = "" }: AllChatListProps) => {
   const keyword = search.trim().toLowerCase();
 
   const filteredConversations = useMemo(() => {
-    if (!keyword) return conversationsWithPlaceholders;
-
     return conversationsWithPlaceholders.filter((convo) => {
+      if (filter === "group" && convo.type !== "group") return false;
+      if (filter === "unread" && !(convo.unreadCounts?.[user?._id ?? ""] > 0)) {
+        return false;
+      }
+      if (!keyword) return true;
+
       if (convo.type === "group") {
         return (convo.group?.name?.toLowerCase() ?? "").includes(keyword);
       }
@@ -79,7 +84,7 @@ const AllChatList = ({ search = "" }: AllChatListProps) => {
         (otherUser?.username?.toLowerCase() ?? "").includes(keyword)
       );
     });
-  }, [conversationsWithPlaceholders, keyword, user?._id]);
+  }, [conversationsWithPlaceholders, filter, keyword, user?._id]);
 
   if (
     (convoLoading || friendsLoading) &&

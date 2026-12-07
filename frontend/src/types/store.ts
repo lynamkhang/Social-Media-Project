@@ -40,4 +40,14 @@ export interface ChatState {
   setDraftConversation: (convo: Conversation | null) => void;
   fetchConversations: () => Promise<void>;
   fetchMessages: (conversationId?: string) => Promise<void>;
+  sendDirectMessage: (
+    recipientId: string,
+    content: string,
+    mediaUrls?: string[],
+  ) => Promise<void>;
+  sendGroupMessage: (
+    conversationId: string,
+    content: string,
+    mediaUrls?: string[],
+  ) => Promise<void>;
 }

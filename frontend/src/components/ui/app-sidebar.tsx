@@ -100,8 +100,8 @@ export function AppSidebar({
       </SidebarHeader>
 
       {/* Content */}
-      <SidebarContent>
-          {activeFilter === "all" && <AllChatList search={searchQuery}/>}
+      <SidebarContent className="beautiful-scrollbar">
+        <AllChatList search={searchQuery} filter={activeFilter} />
       </SidebarContent>
 
       {/* Footer */}
