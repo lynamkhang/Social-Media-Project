@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import UserAvatar from "../profile/UserAvatar";
 import StatusBadge from "./StatusBadge";
 import UnreadCountBadge from "./UnreadCountBadge";
+import { useSocketStore } from "@/stores/useSocketStore";
 
 const DirectMessageCard = ({ convo }: { convo: Conversation }) => {
   const { user } = useAuthStore();
@@ -15,7 +16,9 @@ const DirectMessageCard = ({ convo }: { convo: Conversation }) => {
     setDraftConversation,
     messages,
     fetchMessages,
+    markAsRead,
   } = useChatStore();
+  const { onlineUsers } = useSocketStore();
 
   if (!user) return null;
 
@@ -35,6 +38,9 @@ const DirectMessageCard = ({ convo }: { convo: Conversation }) => {
     }
 
     setDraftConversation(null);
+    if (unreadCount > 0) {
+      markAsRead(id);
+    }
     if (!messages[id]) {
       await fetchMessages(id);
     }
@@ -60,7 +66,11 @@ const DirectMessageCard = ({ convo }: { convo: Conversation }) => {
             avatarUrl={otherUser.avatarUrl ?? undefined}
           />
           {/* todo: socket io */}
-          <StatusBadge status="offline" />
+          <StatusBadge
+            status={
+              onlineUsers.includes(otherUser?._id ?? "") ? "online" : "offline"
+            }
+          />
           {unreadCount > 0 && <UnreadCountBadge unreadCount={unreadCount} />}
         </>
       }

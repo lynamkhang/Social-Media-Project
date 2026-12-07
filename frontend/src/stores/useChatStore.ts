@@ -1,55 +1,49 @@
 import { chatService } from "@/services/chatService";
 import { useAuthStore } from "./useAuthStore";
-import type { Conversation, Message } from "@/types/chat";
-import type { User } from "@/types/user";
+import type { Conversation, LastMessage, Message, SeenUser } from "@/types/chat";
 import type { ChatState } from "@/types/store";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
-const normalizeSentMessage = (msg: Message): Message => ({
-  ...msg,
-  senderId:
+const normalizeMessage = (msg: Message, currentUserId?: string): Message => {
+  const senderId =
     typeof msg.senderId === "string"
       ? msg.senderId
-      : (msg.senderId as unknown as { _id: string })._id,
-  isOwn: true,
-});
+      : (msg.senderId as unknown as { _id: string })._id;
+  return { ...msg, senderId, isOwn: senderId === currentUserId };
+};
 
-const updateConversationsWithSent = (
+const appendUnique = (items: Message[], msg: Message) =>
+  items.some((m) => m._id === msg._id) ? items : [...items, msg];
+
+const bumpConversation = (
   conversations: Conversation[],
   convoId: string,
-  sent: Message,
-  user: User | null,
+  patch: Partial<Conversation>,
 ): Conversation[] => {
-  let target: Conversation | null = null;
-  const rest: Conversation[] = [];
+  const target = conversations.find((c) => c._id === convoId);
+  if (!target) return conversations;
+  return [
+    { ...target, ...patch },
+    ...conversations.filter((c) => c._id !== convoId),
+  ];
+};
 
-  for (const c of conversations) {
-    if (c._id === convoId) {
-      target = {
-        ...c,
-        seenBy: [],
-        lastMessageAt: sent.createdAt,
-        lastMessage: {
-          _id: sent._id,
-          content: sent.content,
-          createdAt: sent.createdAt,
-          senderId: user
-            ? {
-                _id: user._id,
-                username: user.username,
-                fullName: user.fullName,
-                avatarUrl: user.avatarUrl ?? null,
-              }
-            : { _id: sent.senderId },
-        },
-      };
-    } else {
-      rest.push(c);
-    }
-  }
-
-  return target ? [target, ...rest] : conversations;
+const buildOwnLastMessage = (sent: Message): LastMessage => {
+  const user = useAuthStore.getState().user;
+  return {
+    _id: sent._id,
+    content: sent.content,
+    createdAt: sent.createdAt,
+    senderId: user
+      ? {
+          _id: user._id,
+          username: user.username,
+          fullName: user.fullName,
+          avatarUrl: user.avatarUrl ?? null,
+        }
+      : { _id: sent.senderId },
+  };
 };
 
 export const useChatStore = create<ChatState>()(
@@ -78,7 +72,6 @@ export const useChatStore = create<ChatState>()(
         try {
           set({ convoLoading: true });
           const { conversations } = await chatService.fetchConversations();
-
           set({ conversations, convoLoading: false });
         } catch (error) {
           console.error("Lỗi xảy ra khi fetchConversations:", error);
@@ -90,13 +83,11 @@ export const useChatStore = create<ChatState>()(
         const { user } = useAuthStore.getState();
 
         const convoId = conversationId ?? activeConversationId;
-
         if (!convoId) return;
 
         const current = messages?.[convoId];
         const nextCursor =
           current?.nextCursor === undefined ? "" : current?.nextCursor;
-
         if (nextCursor === null) return;
 
         set({ messageLoading: true });
@@ -106,11 +97,7 @@ export const useChatStore = create<ChatState>()(
             convoId,
             nextCursor,
           );
-
-          const processed = fetched.map((m) => ({
-            ...m,
-            isOwn: m.senderId === user?._id,
-          }));
+          const processed = fetched.map((m) => normalizeMessage(m, user?._id));
 
           set((state) => {
             const prev = state.messages[convoId]?.items ?? [];
@@ -137,16 +124,18 @@ export const useChatStore = create<ChatState>()(
       sendDirectMessage: async (recipientId, content, mediaUrls) => {
         try {
           const { activeConversationId, draftConversation } = get();
+          const userId = useAuthStore.getState().user?._id;
           const isDraft =
             !!draftConversation &&
             activeConversationId === draftConversation._id;
-          const sent = normalizeSentMessage(
+          const sent = normalizeMessage(
             await chatService.sendDirectMessage(
               recipientId,
               content,
               isDraft ? undefined : (activeConversationId ?? undefined),
               mediaUrls,
             ),
+            userId,
           );
           const convoId = sent.conversationId;
 
@@ -156,17 +145,16 @@ export const useChatStore = create<ChatState>()(
             messages: {
               ...state.messages,
               [convoId]: {
-                items: [...(state.messages[convoId]?.items ?? []), sent],
+                items: appendUnique(state.messages[convoId]?.items ?? [], sent),
                 hasMore: state.messages[convoId]?.hasMore ?? false,
                 nextCursor: state.messages[convoId]?.nextCursor ?? null,
               },
             },
-            conversations: updateConversationsWithSent(
-              state.conversations,
-              convoId,
-              sent,
-              useAuthStore.getState().user,
-            ),
+            conversations: bumpConversation(state.conversations, convoId, {
+              seenBy: [],
+              lastMessageAt: sent.createdAt,
+              lastMessage: buildOwnLastMessage(sent),
+            }),
           }));
 
           if (isDraft) {
@@ -179,34 +167,108 @@ export const useChatStore = create<ChatState>()(
       },
       sendGroupMessage: async (conversationId, content, mediaUrls) => {
         try {
-          const sent = normalizeSentMessage(
+          const userId = useAuthStore.getState().user?._id;
+          const sent = normalizeMessage(
             await chatService.sendGroupMessage(
               conversationId,
               content,
               mediaUrls,
             ),
+            userId,
           );
 
           set((state) => ({
             messages: {
               ...state.messages,
               [conversationId]: {
-                items: [...(state.messages[conversationId]?.items ?? []), sent],
+                items: appendUnique(
+                  state.messages[conversationId]?.items ?? [],
+                  sent,
+                ),
                 hasMore: state.messages[conversationId]?.hasMore ?? false,
                 nextCursor: state.messages[conversationId]?.nextCursor ?? null,
               },
             },
-            conversations: updateConversationsWithSent(
+            conversations: bumpConversation(
               state.conversations,
               conversationId,
-              sent,
-              useAuthStore.getState().user,
+              {
+                seenBy: [],
+                lastMessageAt: sent.createdAt,
+                lastMessage: buildOwnLastMessage(sent),
+              },
             ),
           }));
         } catch (error) {
           console.error("Lỗi xảy ra khi gửi tin nhắn nhóm:", error);
           throw error;
         }
+      },
+      addMessage: ({ message, conversation, unreadCounts }) => {
+        const userId = useAuthStore.getState().user?._id;
+        const normalized = normalizeMessage(message, userId);
+        const convoId = normalized.conversationId;
+        const { activeConversationId, conversations } = get();
+        const exists = conversations.some((c) => c._id === convoId);
+
+        set((state) => {
+          const prevBucket = state.messages[convoId];
+          // Only append to loaded conversations (or the currently active one) so
+          // unopened chats still trigger fetchMessages() for history when clicked
+          const nextMessages =
+            prevBucket || convoId === state.activeConversationId
+              ? {
+                  ...state.messages,
+                  [convoId]: {
+                    items: appendUnique(prevBucket?.items ?? [], normalized),
+                    hasMore: prevBucket?.hasMore ?? false,
+                    nextCursor: prevBucket?.nextCursor ?? null,
+                  },
+                }
+              : state.messages;
+
+          return {
+            messages: nextMessages,
+            conversations: bumpConversation(state.conversations, convoId, {
+              lastMessage: conversation.lastMessage,
+              lastMessageAt: conversation.lastMessageAt ?? normalized.createdAt,
+              seenBy: (conversation.seenBy ?? []) as SeenUser[],
+              ...(unreadCounts ? { unreadCounts } : {}),
+            }),
+          };
+        });
+
+        if (!exists) {
+          get().fetchConversations();
+        }
+        if (convoId === activeConversationId && !normalized.isOwn) {
+          get().markAsRead(convoId);
+        }
+      },
+      markAsRead: async (conversationId) => {
+        const userId = useAuthStore.getState().user?._id;
+        if (!userId || conversationId.startsWith("draft-")) return;
+
+        set((state) => ({
+          conversations: state.conversations.map((c) =>
+            c._id === conversationId
+              ? { ...c, unreadCounts: { ...c.unreadCounts, [userId]: 0 } }
+              : c,
+          ),
+        }));
+
+        try {
+          await chatService.markAsRead(conversationId);
+        } catch (error) {
+          console.error("Lỗi khi đánh dấu đã đọc:", error);
+        }
+      },
+      updateConversationSeen: ({ conversationId, seenBy, unreadCounts }) => {
+        set((state) => ({
+          conversations: state.conversations.map((c) =>
+            c._id === conversationId ? { ...c, seenBy, unreadCounts } : c,
+          ),
+        }));
       },
     }),
     {

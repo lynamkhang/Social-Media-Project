@@ -1,4 +1,5 @@
-import type { Conversation, Message } from "./chat";
+import type { Socket } from "socket.io-client";
+import type { Conversation, LastMessage, Message, SeenUser } from "./chat";
 import type { User } from "./user";
 
 export interface AuthState {
@@ -13,7 +14,7 @@ export interface AuthState {
     username: string,
     password: string,
     email: string,
-    fullname: string
+    fullname: string,
   ) => Promise<void>;
 
   signIn: (identifier: string, password: string) => Promise<void>;
@@ -24,12 +25,15 @@ export interface AuthState {
 }
 
 export interface ChatState {
-  conversations : Conversation[];
-  messages: Record<string, {
-    items: Message[],
-    hasMore: boolean,
-    nextCursor?: string | null,
-  }>;
+  conversations: Conversation[];
+  messages: Record<
+    string,
+    {
+      items: Message[];
+      hasMore: boolean;
+      nextCursor?: string | null;
+    }
+  >;
   activeConversationId: string | null;
   draftConversation: Conversation | null;
   convoLoading: boolean;
@@ -50,4 +54,27 @@ export interface ChatState {
     content: string,
     mediaUrls?: string[],
   ) => Promise<void>;
+  addMessage: (payload: {
+    message: Message;
+    conversation: {
+      _id: string;
+      lastMessage: LastMessage | null;
+      lastMessageAt?: string;
+      seenBy?: SeenUser[];
+    };
+    unreadCounts?: Record<string, number>;
+  }) => void;
+  markAsRead: (conversationId: string) => Promise<void>;
+  updateConversationSeen: (payload: {
+    conversationId: string;
+    seenBy: SeenUser[];
+    unreadCounts: Record<string, number>;
+  }) => void;
+}
+
+export interface SocketState {
+  socket: Socket | null;
+  onlineUsers: string[];
+  connectSocket: () => void;
+  disconnectSocket: () => void;
 }

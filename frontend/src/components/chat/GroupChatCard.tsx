@@ -10,18 +10,24 @@ const GroupChatCard = ({ convo }: { convo: Conversation }) => {
   const {
     activeConversationId,
     setActiveConversation,
+    setDraftConversation,
     messages,
     fetchMessages,
+    markAsRead,
   } = useChatStore();
 
   if (!user) return null;
 
-  const unreadCount = convo.unreadCounts[user._id];
+  const unreadCount = convo.unreadCounts?.[user._id] ?? 0;
   const name = convo.group?.name ?? "";
   const handleSelectConversation = async (id: string) => {
     setActiveConversation(id);
+    setDraftConversation(null);
+    if (unreadCount > 0) {
+      markAsRead(id);
+    }
     if (!messages[id]) {
-      await fetchMessages();
+      await fetchMessages(id);
     }
   };
 

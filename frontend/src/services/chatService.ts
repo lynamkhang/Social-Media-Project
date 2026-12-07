@@ -55,4 +55,9 @@ export const chatService = {
     });
     return res.data.data;
   },
+
+  async markAsRead(conversationId: string) {
+    const res = await api.patch(`/conversations/${conversationId}/read`);
+    return res.data.conversation;
+  },
 };

@@ -77,7 +77,7 @@ const MessageItem = ({
                 : "bg-muted text-muted-foreground",
             )}
           >
-            {lastMessageStatus}
+            {lastMessageStatus === "seen" ? "Đã xem" : "Đã gửi"}
           </span>
         )}
       </div>

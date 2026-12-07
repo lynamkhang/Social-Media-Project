@@ -1,22 +1,40 @@
+import { useEffect, useMemo, useRef } from "react";
+import { useAuthStore } from "@/stores/useAuthStore";
 import { useChatStore } from "@/stores/useChatStore";
 import MessageItem from "./MessageItem";
 
 const ChatWindowBody = () => {
+  const { user } = useAuthStore();
   const {
     activeConversationId,
     conversations,
     draftConversation,
     messages: allMessages,
   } = useChatStore();
+  const bottomRef = useRef<HTMLDivElement>(null);
 
-  const messages = activeConversationId
-    ? (allMessages[activeConversationId]?.items ?? [])
-    : [];
+  const messages = useMemo(
+    () =>
+      activeConversationId
+        ? (allMessages[activeConversationId]?.items ?? [])
+        : [],
+    [activeConversationId, allMessages],
+  );
   const selectedConvo =
     conversations.find((c) => c._id === activeConversationId) ??
     (draftConversation?._id === activeConversationId
       ? draftConversation
       : null);
+
+  const lastMessageStatus = selectedConvo?.seenBy?.some(
+    (s) => (typeof s === "string" ? s : s._id) !== user?._id,
+  )
+    ? "seen"
+    : "delivered";
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [activeConversationId, messages.length]);
 
   if (!messages.length) {
     return (
@@ -38,9 +56,10 @@ const ChatWindowBody = () => {
               (p) => p._id === message.senderId,
             )}
             isLastMessage={message._id === selectedConvo?.lastMessage?._id}
-            lastMessageStatus="delivered"
+            lastMessageStatus={lastMessageStatus}
           />
         ))}
+        <div ref={bottomRef} />
       </div>
     </div>
   );

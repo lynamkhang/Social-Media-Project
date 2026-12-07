@@ -8,8 +8,23 @@ import FriendPage from "./pages/FriendPage";
 import ProtectedRoute from "./components/auth/ProtectedRoute";
 import Layout from "./components/layout/Layout";
 import Profile from "./pages/Profile";
+import { useAuthStore } from "./stores/useAuthStore";
+import { useSocketStore } from "./stores/useSocketStore";
+import { useEffect } from "react";
 
 function App() {
+  const accessToken = useAuthStore((s) => s.accessToken);
+  const connectSocket = useSocketStore((s) => s.connectSocket);
+  const disconnectSocket = useSocketStore((s) => s.disconnectSocket);
+
+  useEffect(() => {
+    if (accessToken) {
+      connectSocket();
+    }
+
+    return () => disconnectSocket();
+  }, [accessToken, connectSocket, disconnectSocket]);
+
   return (
     <>
       <Toaster richColors />
