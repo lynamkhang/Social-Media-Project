@@ -57,7 +57,7 @@ export interface ChatState {
   ) => Promise<void>;
   addMessage: (payload: {
     message: Message;
-    conversation: {
+    conversation: Partial<Conversation> & {
       _id: string;
       lastMessage: LastMessage | null;
       lastMessageAt?: string;

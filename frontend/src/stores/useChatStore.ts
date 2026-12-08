@@ -342,6 +342,9 @@ export const useChatStore = create<ChatState>()(
         const { activeConversationId, conversations } = get();
         const exists = conversations.some((c) => c._id === convoId);
 
+        const hasFullConvo =
+          !exists && Array.isArray(conversation.participants);
+
         set((state) => {
           const prevBucket = state.messages[convoId];
           // Only append to loaded conversations (or the currently active one) so
@@ -351,25 +354,37 @@ export const useChatStore = create<ChatState>()(
               ? {
                   ...state.messages,
                   [convoId]: {
-                    items: mergeIncomingMessage(prevBucket?.items ?? [], normalized),
+                    items: mergeIncomingMessage(
+                      prevBucket?.items ?? [],
+                      normalized,
+                    ),
                     hasMore: prevBucket?.hasMore ?? false,
                     nextCursor: prevBucket?.nextCursor ?? null,
                   },
                 }
               : state.messages;
 
+          const nextConversations = hasFullConvo
+            ? [conversation as Conversation, ...state.conversations]
+            : bumpConversation(state.conversations, convoId, {
+                lastMessage: conversation.lastMessage,
+                lastMessageAt:
+                  conversation.lastMessageAt ?? normalized.createdAt,
+                seenBy: (conversation.seenBy ?? []) as SeenUser[],
+                ...(conversation.participants
+                  ? { participants: conversation.participants }
+                  : {}),
+                ...(conversation.group ? { group: conversation.group } : {}),
+                ...(unreadCounts ? { unreadCounts } : {}),
+              });
+
           return {
             messages: nextMessages,
-            conversations: bumpConversation(state.conversations, convoId, {
-              lastMessage: conversation.lastMessage,
-              lastMessageAt: conversation.lastMessageAt ?? normalized.createdAt,
-              seenBy: (conversation.seenBy ?? []) as SeenUser[],
-              ...(unreadCounts ? { unreadCounts } : {}),
-            }),
+            conversations: nextConversations,
           };
         });
 
-        if (!exists) {
+        if (!exists && !hasFullConvo) {
           get().fetchConversations();
         }
         if (convoId === activeConversationId && !normalized.isOwn) {

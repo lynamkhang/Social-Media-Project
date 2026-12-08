@@ -3,10 +3,7 @@ import Conversation from "../models/Conversation.js";
 import Message from "../models/Message.js";
 import User from "../models/User.js";
 import { io } from "../socket/index.js";
-import {
-  emitNewMessage,
-  findOrCreateDirectConversation,
-} from "../utils/messageHelper.js";
+import { findOrCreateDirectConversation } from "../utils/messageHelper.js";
 
 const CONVO_POPULATE = [
   { path: "participants.userId", select: "username fullName avatarUrl" },
@@ -63,9 +60,19 @@ const saveWithSystemMessage = async (conversation, senderId, content) => {
   };
 
   await conversation.save();
+  await conversation.populate(CONVO_POPULATE);
+  const formatted = formatConversation(conversation);
+  const participantIds = formatted.participants
+    .map((p) => p._id?.toString())
+    .filter(Boolean);
 
-  const { formatted } = await populateFormatAndEmit(conversation);
-  emitNewMessage(io, formatted, systemMessage);
+  if (participantIds.length > 0) {
+    io.to(participantIds).emit("new-message", {
+      message: systemMessage,
+      conversation: formatted,
+      unreadCounts: formatted.unreadCounts ?? {},
+    });
+  }
   return formatted;
 };
 
