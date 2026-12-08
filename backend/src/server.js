@@ -1,4 +1,3 @@
-import "dotenv/config";
 import express from "express";
 import { connectDB } from "./libs/db.js";
 import authRoute from "./routes/authRoute.js";
