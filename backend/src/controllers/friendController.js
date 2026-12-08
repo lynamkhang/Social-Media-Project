@@ -3,6 +3,7 @@ import Friend from "../models/Friend.js";
 import User from "../models/User.js";
 import FriendRequest from "../models/FriendRequest.js";
 import { isValidObjectIdString } from "../utils/friendHelper.js";
+import { io } from "../socket/index.js";
 
 export const sendFriendRequest = async (req, res) => {
   try {
@@ -103,6 +104,8 @@ export const acceptFriendRequest = async (req, res) => {
     const from = await User.findById(request.from)
       .select("_id fullName avatarUrl")
       .lean();
+
+    io.to([userId.toString(), request.from.toString()]).emit("friends-updated");
 
     return res.status(200).json({
       message: "Chấp nhận lời mời kết bạn thành công",
@@ -307,6 +310,7 @@ export const unfriend = async (req, res) => {
     if (!deleted) {
       return res.status(404).json({ message: "Hai người không phải bạn bè" });
     }
+    io.to([userId, friendId]).emit("friends-updated");
     return res.status(200).json({ message: "Đã hủy kết bạn" });
   } catch (error) {
     console.error("Lỗi khi hủy kết bạn:", error);
