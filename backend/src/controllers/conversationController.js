@@ -3,6 +3,10 @@ import Conversation from "../models/Conversation.js";
 import Message from "../models/Message.js";
 import User from "../models/User.js";
 import { io } from "../socket/index.js";
+import {
+  emitNewMessage,
+  findOrCreateDirectConversation,
+} from "../utils/messageHelper.js";
 
 const CONVO_POPULATE = [
   { path: "participants.userId", select: "username fullName avatarUrl" },
@@ -60,19 +64,8 @@ const saveWithSystemMessage = async (conversation, senderId, content) => {
 
   await conversation.save();
 
-  const { formatted, participantIds } = await populateFormatAndEmit(conversation);
-  if (participantIds.length > 0) {
-    io.to(participantIds).emit("new-message", {
-      message: systemMessage,
-      conversation: {
-        _id: formatted._id,
-        lastMessage: formatted.lastMessage,
-        lastMessageAt: formatted.lastMessageAt,
-        seenBy: formatted.seenBy ?? [],
-      },
-      unreadCounts: formatted.unreadCounts ?? {},
-    });
-  }
+  const { formatted } = await populateFormatAndEmit(conversation);
+  emitNewMessage(io, formatted, systemMessage);
   return formatted;
 };
 
@@ -111,22 +104,10 @@ export const createConversation = async (req, res) => {
     let conversation;
 
     if (type === "direct") {
-      const participantId = uniqueMemberIds[0];
-
-      conversation = await Conversation.findOne({
-        type: "direct",
-        "participants.userId": { $all: [userId, participantId] },
-      });
-
-      if (!conversation) {
-        conversation = new Conversation({
-          type: "direct",
-          participants: [{ userId }, { userId: participantId }],
-          lastMessageAt: new Date(),
-        });
-
-        await conversation.save();
-      }
+      conversation = await findOrCreateDirectConversation(
+        userId,
+        uniqueMemberIds[0],
+      );
     }
 
     if (type === "group") {

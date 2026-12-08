@@ -23,14 +23,6 @@ const messageSchema = new mongoose.Schema(
       default: "text",
     },
     mediaUrls: [{ type: String }],
-    isEdited: {
-      type: Boolean,
-      default: false,
-    },
-    isDeleted: {
-      type: Boolean,
-      default: false,
-    },
   },
   {
     timestamps: true,

@@ -24,8 +24,6 @@ const friendRequestSchema = new mongoose.Schema(
 
 friendRequestSchema.index({ from: 1, to: 1 }, { unique: true });
 
-friendRequestSchema.index({ from: 1 });
-
 friendRequestSchema.index({ to: 1 });
 
 const FriendRequest = mongoose.model("FriendRequest", friendRequestSchema);

@@ -3,6 +3,7 @@ import Conversation from "../models/Conversation.js";
 import Message from "../models/Message.js";
 import {
   emitNewMessage,
+  findOrCreateDirectConversation,
   updateConversationAfterCreateMessage,
 } from "../utils/messageHelper.js";
 import { isFriend, isValidObjectIdString } from "../utils/friendHelper.js";
@@ -130,25 +131,10 @@ export const sendDirectMessage = async (req, res) => {
           .json({ message: "Không thể tự gửi tin nhắn cho chính mình" });
       }
 
-      conversation = await Conversation.findOne({
-        type: "direct",
-        "participants.userId": { $all: [senderId, recipientId] },
-      });
-
-      if (!conversation) {
-        conversation = await Conversation.create({
-          type: "direct",
-          participants: [
-            { userId: senderId, joinedAt: new Date() },
-            { userId: recipientId, joinedAt: new Date() },
-          ],
-          lastMessageAt: new Date(),
-          unreadCounts: new Map([
-            [senderId.toString(), 0],
-            [recipientId.toString(), 0],
-          ]),
-        });
-      }
+      conversation = await findOrCreateDirectConversation(
+        senderId,
+        recipientId,
+      );
     }
 
     const { message, error } = await createMessageAndUpdateConversation({

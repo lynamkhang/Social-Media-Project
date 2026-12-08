@@ -72,9 +72,6 @@ const conversationSchema = new mongoose.Schema(
     group: {
       type: groupSchema,
     },
-    groupPhoto: {
-      type: String,
-    },
     lastMessageAt: {
       type: Date,
     },

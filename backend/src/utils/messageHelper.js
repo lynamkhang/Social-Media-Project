@@ -1,5 +1,19 @@
 import Conversation from "../models/Conversation.js";
 
+export const findOrCreateDirectConversation = async (userId, participantId) => {
+  const existing = await Conversation.findOne({
+    type: "direct",
+    "participants.userId": { $all: [userId, participantId] },
+  });
+  if (existing) return existing;
+
+  return Conversation.create({
+    type: "direct",
+    participants: [{ userId }, { userId: participantId }],
+    lastMessageAt: new Date(),
+  });
+};
+
 export const updateConversationAfterCreateMessage = (
   conversation,
   message,
@@ -42,9 +56,9 @@ export const updateConversationAfterCreateMessage = (
 export const emitNewMessage = (io, conversation, message) => {
   if (!conversation) return;
 
-  const participantIds = (conversation.participants || []).map((p) =>
-    (p.userId?._id ?? p.userId).toString(),
-  );
+  const participantIds = (conversation.participants || [])
+    .map((p) => (p.userId?._id ?? p.userId ?? p._id)?.toString())
+    .filter(Boolean);
   if (participantIds.length === 0) return;
 
   const senderObj =
