@@ -23,6 +23,7 @@ export const updateConversationAfterCreateMessage = (
         _id: message._id,
         content: message.content,
         senderId,
+        messageType: message.messageType || "text",
         createdAt: message.createdAt,
       },
       [`unreadCounts.${senderStr}`]: 0,
@@ -63,6 +64,7 @@ export const emitNewMessage = (io, conversation, message) => {
       lastMessage: {
         _id: message._id,
         content: message.content,
+        messageType: message.messageType || "text",
         createdAt: message.createdAt,
         senderId: senderObj,
       },

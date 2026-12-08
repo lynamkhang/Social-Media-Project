@@ -19,7 +19,7 @@ const messageSchema = new mongoose.Schema(
     },
     messageType: {
       type: String,
-      enum: ["text", "image", "video"],
+      enum: ["text", "image", "video", "system"],
       default: "text",
     },
     mediaUrls: [{ type: String }],
