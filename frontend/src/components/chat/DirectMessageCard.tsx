@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { Conversation } from "@/types/chat";
 import ChatCard from "./ChatCard";
 import { useAuthStore } from "@/stores/useAuthStore";
@@ -65,4 +66,4 @@ const DirectMessageCard = ({ convo }: { convo: Conversation }) => {
   );
 };
 
-export default DirectMessageCard;
+export default memo(DirectMessageCard);

@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useChatStore } from "@/stores/useChatStore";
 import { cn } from "@/lib/utils";
@@ -62,4 +63,4 @@ const GroupChatCard = ({ convo }: { convo: Conversation }) => {
   );
 };
 
-export default GroupChatCard;
+export default memo(GroupChatCard);

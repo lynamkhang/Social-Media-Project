@@ -4,32 +4,28 @@ import { useChatStore } from "@/stores/useChatStore";
 import MessageItem from "./MessageItem";
 
 const ChatWindowBody = () => {
-  const { user } = useAuthStore();
-  const {
-    activeConversationId,
-    conversations,
-    draftConversation,
-    messages: allMessages,
-    messageLoading,
-    fetchMessages,
-  } = useChatStore();
+  const userId = useAuthStore((s) => s.user?._id);
+  const activeConversationId = useChatStore((s) => s.activeConversationId);
+  const bucket = useChatStore((s) =>
+    s.activeConversationId ? s.messages[s.activeConversationId] : undefined,
+  );
+  const selectedConvo = useChatStore(
+    (s) =>
+      s.conversations.find((c) => c._id === s.activeConversationId) ??
+      (s.draftConversation?._id === s.activeConversationId
+        ? s.draftConversation
+        : null),
+  );
+  const messageLoading = useChatStore((s) => s.messageLoading);
+  const fetchMessages = useChatStore((s) => s.fetchMessages);
   const scrollRef = useRef<HTMLDivElement>(null);
   const topSentinelRef = useRef<HTMLDivElement>(null);
 
-  const bucket = activeConversationId
-    ? allMessages[activeConversationId]
-    : undefined;
   const messages = useMemo(() => bucket?.items ?? [], [bucket?.items]);
   const hasMore = bucket?.hasMore ?? false;
 
-  const selectedConvo =
-    conversations.find((c) => c._id === activeConversationId) ??
-    (draftConversation?._id === activeConversationId
-      ? draftConversation
-      : null);
-
   const lastMessageStatus = selectedConvo?.seenBy?.some(
-    (s) => (typeof s === "string" ? s : s._id) !== user?._id,
+    (s) => (typeof s === "string" ? s : s._id) !== userId,
   )
     ? "seen"
     : "delivered";

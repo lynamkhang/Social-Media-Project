@@ -12,21 +12,25 @@ import CreateGroupModal from "./CreateGroupModal";
 import { useSocketStore } from "@/stores/useSocketStore";
 import { Button } from "../ui/button";
 
-const ChatWindowHeader = ({ chat }: { chat?: Conversation }) => {
-  const { conversations, activeConversationId, draftConversation } =
-    useChatStore();
-  const { user } = useAuthStore();
-  const { onlineUsers } = useSocketStore();
+const ChatWindowHeader = ({ chat: chatProp }: { chat?: Conversation }) => {
+  const activeChat = useChatStore(
+    (s) =>
+      s.conversations.find((c) => c._id === s.activeConversationId) ??
+      (s.draftConversation?._id === s.activeConversationId
+        ? s.draftConversation
+        : undefined),
+  );
+  const user = useAuthStore((s) => s.user);
   const [addMemberOpen, setAddMemberOpen] = useState(false);
 
-  let otherUser;
-
-  chat =
-    chat ??
-    conversations.find((c) => c._id === activeConversationId) ??
-    (draftConversation?._id === activeConversationId
-      ? draftConversation
-      : undefined);
+  const chat = chatProp ?? activeChat;
+  const otherUser =
+    chat?.type === "direct"
+      ? chat.participants.find((p) => p._id !== user?._id)
+      : undefined;
+  const isOnline = useSocketStore((s) =>
+    otherUser ? s.onlineUsers.includes(otherUser._id) : false,
+  );
 
   if (!chat) {
     return (
@@ -36,12 +40,7 @@ const ChatWindowHeader = ({ chat }: { chat?: Conversation }) => {
     );
   }
 
-  if (chat.type === "direct") {
-    const otherUsers = chat.participants.filter((p) => p._id !== user?._id);
-    otherUser = otherUsers.length > 0 ? otherUsers[0] : null;
-
-    if (!user || !otherUser) return;
-  }
+  if (chat.type === "direct" && (!user || !otherUser)) return null;
 
   return (
     <header className="sticky top-0 z-10 px-4 py-2 flex items-center bg-background">
@@ -62,13 +61,7 @@ const ChatWindowHeader = ({ chat }: { chat?: Conversation }) => {
                   name={otherUser?.fullName || "SVUIT"}
                   avatarUrl={otherUser?.avatarUrl || undefined}
                 />
-                <StatusBadge
-                  status={
-                    onlineUsers.includes(otherUser?._id ?? "")
-                      ? "online"
-                      : "offline"
-                  }
-                />
+                <StatusBadge status={isOnline ? "online" : "offline"} />
               </>
             ) : (
               <GroupChatAvatar

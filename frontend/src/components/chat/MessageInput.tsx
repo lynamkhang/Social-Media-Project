@@ -10,8 +10,9 @@ import { Input } from "../ui/input";
 import EmojiPicker from "./EmojiPicker";
 
 const MessageInput = ({ selectedConvo }: { selectedConvo: Conversation }) => {
-  const { user } = useAuthStore();
-  const { sendDirectMessage, sendGroupMessage } = useChatStore();
+  const user = useAuthStore((s) => s.user);
+  const sendDirectMessage = useChatStore((s) => s.sendDirectMessage);
+  const sendGroupMessage = useChatStore((s) => s.sendGroupMessage);
   const friends = useFriendStore((s) => s.friends);
   const friendsLoading = useFriendStore((s) => s.loading);
   const [value, setValue] = useState("");

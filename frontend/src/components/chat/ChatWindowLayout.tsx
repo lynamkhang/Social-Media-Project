@@ -6,26 +6,21 @@ import MessageInput from "./MessageInput";
 import { SidebarInset } from "../ui/sidebar";
 
 const ChatWindowLayout = () => {
-  const {
-    activeConversationId,
-    conversations,
-    draftConversation,
-    messages,
-    messageLoading: loading,
-  } = useChatStore();
-
-  const selectedConvo =
-    conversations.find((c) => c._id === activeConversationId) ??
-    (draftConversation?._id === activeConversationId
-      ? draftConversation
-      : null);
+  const selectedConvo = useChatStore(
+    (s) =>
+      s.conversations.find((c) => c._id === s.activeConversationId) ??
+      (s.draftConversation?._id === s.activeConversationId
+        ? s.draftConversation
+        : null),
+  );
+  const hasLoadedInitial = useChatStore((s) =>
+    Boolean(s.activeConversationId && s.messages[s.activeConversationId]),
+  );
+  const loading = useChatStore((s) => s.messageLoading);
 
   if (!selectedConvo) {
     return <ChatWelcomeScreen />;
   }
-
-  const hasLoadedInitial =
-    !!activeConversationId && !!messages[activeConversationId];
 
   if (loading && !hasLoadedInitial) {
     return (
