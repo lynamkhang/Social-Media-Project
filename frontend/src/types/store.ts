@@ -70,6 +70,21 @@ export interface ChatState {
     seenBy: SeenUser[];
     unreadCounts: Record<string, number>;
   }) => void;
+  addConversation: (convo: Conversation) => void;
+  createConversation: (
+    type: "direct" | "group",
+    name: string,
+    memberIds: string[],
+  ) => Promise<Conversation>;
+  addGroupMembers: (
+    conversationId: string,
+    memberIds: string[],
+  ) => Promise<Conversation>;
+  removeGroupMember: (
+    conversationId: string,
+    memberId: string,
+  ) => Promise<void>;
+  removeConversation: (conversationId: string) => void;
 }
 
 export interface SocketState {

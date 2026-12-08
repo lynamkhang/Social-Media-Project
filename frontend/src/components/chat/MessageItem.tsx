@@ -6,6 +6,7 @@ interface MessageItemProps {
   message: Message;
   prevMessage?: Message;
   sender?: Participant;
+  showSenderName?: boolean;
   isLastMessage: boolean;
   lastMessageStatus: "delivered" | "seen";
 }
@@ -37,9 +38,18 @@ const MessageItem = ({
   message,
   prevMessage,
   sender,
+  showSenderName,
   isLastMessage,
   lastMessageStatus,
 }: MessageItemProps) => {
+  if (message.messageType === "system") {
+    return (
+      <div className="my-2 text-center text-xs text-muted-foreground">
+        {message.content}
+      </div>
+    );
+  }
+
   const emojiSizeClass = getEmojiSizeClass(message.content);
   const isGroupBreak =
     !prevMessage ||
@@ -75,6 +85,11 @@ const MessageItem = ({
           message.isOwn ? "items-end" : "items-start",
         )}
       >
+        {showSenderName && !message.isOwn && isGroupBreak && (
+          <span className="text-xs font-medium text-muted-foreground px-1">
+            {sender?.fullName ?? "Thành viên"}
+          </span>
+        )}
         <div
           className={cn(
             "break-words",

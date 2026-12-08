@@ -1,5 +1,6 @@
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useChatStore } from "@/stores/useChatStore";
+import { cn } from "@/lib/utils";
 import type { Conversation } from "@/types/chat";
 import ChatCard from "./ChatCard";
 import UnreadCountBadge from "./UnreadCountBadge";
@@ -20,6 +21,21 @@ const GroupChatCard = ({ convo }: { convo: Conversation }) => {
 
   const unreadCount = convo.unreadCounts?.[user._id] ?? 0;
   const name = convo.group?.name ?? "";
+  const lastMsg = convo.lastMessage;
+  const isSystem = lastMsg?.messageType === "system";
+  const senderLabel =
+    lastMsg?.senderId?._id === user._id
+      ? "Bạn"
+      : (lastMsg?.senderId?.fullName ?? "");
+
+  const previewText = !lastMsg
+    ? "Chưa có tin nhắn nào"
+    : isSystem
+      ? (lastMsg.content ?? "")
+      : senderLabel
+        ? `${senderLabel}: ${lastMsg.content ?? ""}`
+        : (lastMsg.content ?? "");
+
   const handleSelectConversation = async (id: string) => {
     setActiveConversation(id);
     setDraftConversation(null);
@@ -35,11 +51,7 @@ const GroupChatCard = ({ convo }: { convo: Conversation }) => {
     <ChatCard
       convoId={convo._id}
       name={name}
-      timestamp={
-        convo.lastMessage?.createdAt
-          ? new Date(convo.lastMessage.createdAt)
-          : undefined
-      }
+      timestamp={lastMsg?.createdAt ? new Date(lastMsg.createdAt) : undefined}
       isActive={activeConversationId === convo._id}
       onSelect={handleSelectConversation}
       unreadCount={unreadCount}
@@ -50,8 +62,17 @@ const GroupChatCard = ({ convo }: { convo: Conversation }) => {
         </>
       }
       subtitle={
-        <p className="text-sm truncate text-muted-foreground">
-          {convo.participants.length} thành viên
+        <p
+          className={cn(
+            "text-sm truncate",
+            isSystem
+              ? "italic text-muted-foreground"
+              : unreadCount > 0
+                ? "font-medium text-foreground"
+                : "text-muted-foreground",
+          )}
+        >
+          {previewText}
         </p>
       }
     />

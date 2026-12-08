@@ -79,6 +79,7 @@ const ChatWindowBody = () => {
               sender={selectedConvo?.participants.find(
                 (p) => p._id === message.senderId,
               )}
+              showSenderName={selectedConvo?.type === "group"}
               isLastMessage={message._id === selectedConvo?.lastMessage?._id}
               lastMessageStatus={lastMessageStatus}
             />

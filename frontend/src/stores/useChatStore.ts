@@ -270,6 +270,54 @@ export const useChatStore = create<ChatState>()(
           ),
         }));
       },
+      addConversation: (convo) => {
+        set((state) => ({
+          conversations: state.conversations.some((c) => c._id === convo._id)
+            ? state.conversations.map((c) => (c._id === convo._id ? convo : c))
+            : [convo, ...state.conversations],
+        }));
+      },
+      createConversation: async (type, name, memberIds) => {
+        const convo = await chatService.createConversation(
+          type,
+          name,
+          memberIds,
+        );
+        get().addConversation(convo);
+        set({ activeConversationId: convo._id, draftConversation: null });
+        return convo;
+      },
+      addGroupMembers: async (conversationId, memberIds) => {
+        const convo = await chatService.addGroupMembers(
+          conversationId,
+          memberIds,
+        );
+        get().addConversation(convo);
+        return convo;
+      },
+      removeConversation: (conversationId) => {
+        set((state) => ({
+          conversations: state.conversations.filter(
+            (c) => c._id !== conversationId,
+          ),
+          activeConversationId:
+            state.activeConversationId === conversationId
+              ? null
+              : state.activeConversationId,
+        }));
+      },
+      removeGroupMember: async (conversationId, memberId) => {
+        const userId = useAuthStore.getState().user?._id;
+        const updated = await chatService.removeGroupMember(
+          conversationId,
+          memberId,
+        );
+        if (!updated || memberId === userId) {
+          get().removeConversation(conversationId);
+        } else {
+          get().addConversation(updated);
+        }
+      },
     }),
     {
       name: "chat-storage",

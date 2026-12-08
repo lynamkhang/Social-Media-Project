@@ -21,6 +21,7 @@ export interface Group {
 export interface LastMessage {
   _id: string;
   content: string | null;
+  messageType?: "text" | "image" | "video" | "system";
   createdAt: string | null;
   senderId: {
     _id: string;
@@ -54,7 +55,7 @@ export interface Message {
   conversationId: string;
   senderId: string;
   content: string | null;
-  messageType?: "text" | "image" | "video";
+  messageType?: "text" | "image" | "video" | "system";
   mediaUrls?: string[];
   updatedAt?: string | null;
   createdAt: string;

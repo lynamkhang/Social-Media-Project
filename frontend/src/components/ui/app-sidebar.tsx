@@ -11,6 +11,7 @@ import {
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
 import AllChatList from "../chat/AllChatList";
+import CreateGroupModal from "../chat/CreateGroupModal";
 
 type ChatFilter = "all" | "unread" | "group";
 
@@ -26,8 +27,10 @@ export function AppSidebar({
 }: React.ComponentProps<typeof Sidebar>) {
   const [searchQuery, setSearchQuery] = React.useState("");
   const [activeFilter, setActiveFilter] = React.useState<ChatFilter>("all");
+  const [createGroupOpen, setCreateGroupOpen] = React.useState(false);
 
   return (
+    <>
     <Sidebar
       variant="inset"
       className={`md:top-16 md:h-[calc(100svh-4rem)] ${className ?? ""}`}
@@ -44,6 +47,7 @@ export function AppSidebar({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  onClick={() => setCreateGroupOpen(true)}
                   title="Tạo cuộc trò chuyện mới"
                   aria-label="Tạo cuộc trò chuyện mới"
                   className="flex size-8 items-center justify-center rounded-full text-white transition-colors hover:bg-blue-500 cursor-pointer"
@@ -107,5 +111,10 @@ export function AppSidebar({
       {/* Footer */}
       <SidebarFooter>{/* <NavUser user={data.user} /> */}</SidebarFooter>
     </Sidebar>
+    <CreateGroupModal
+      open={createGroupOpen}
+      onClose={() => setCreateGroupOpen(false)}
+    />
+    </>
   );
 }

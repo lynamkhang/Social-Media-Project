@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { UserPlus } from "lucide-react";
 import { useChatStore } from "@/stores/useChatStore";
 import type { Conversation } from "@/types/chat";
 import { SidebarTrigger } from "../ui/sidebar";
@@ -6,13 +8,16 @@ import { Separator } from "../ui/separator";
 import UserAvatar from "../profile/UserAvatar";
 import StatusBadge from "./StatusBadge";
 import GroupChatAvatar from "./GroupChatAvatar";
+import CreateGroupModal from "./CreateGroupModal";
 import { useSocketStore } from "@/stores/useSocketStore";
+import { Button } from "../ui/button";
 
 const ChatWindowHeader = ({ chat }: { chat?: Conversation }) => {
   const { conversations, activeConversationId, draftConversation } =
     useChatStore();
   const { user } = useAuthStore();
   const { onlineUsers } = useSocketStore();
+  const [addMemberOpen, setAddMemberOpen] = useState(false);
 
   let otherUser;
 
@@ -57,7 +62,6 @@ const ChatWindowHeader = ({ chat }: { chat?: Conversation }) => {
                   name={otherUser?.fullName || "SVUIT"}
                   avatarUrl={otherUser?.avatarUrl || undefined}
                 />
-                {/* todo: socket io */}
                 <StatusBadge
                   status={
                     onlineUsers.includes(otherUser?._id ?? "")
@@ -75,11 +79,40 @@ const ChatWindowHeader = ({ chat }: { chat?: Conversation }) => {
           </div>
 
           {/* name */}
-          <h2 className="font-semibold text-foreground">
-            {chat.type === "direct" ? otherUser?.fullName : chat.group?.name}
-          </h2>
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate font-semibold text-foreground">
+              {chat.type === "direct" ? otherUser?.fullName : chat.group?.name}
+            </h2>
+            {chat.type === "group" && (
+              <p className="text-xs text-muted-foreground">
+                {chat.participants.length} thành viên
+              </p>
+            )}
+          </div>
+
+          {chat.type === "group" && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={() => setAddMemberOpen(true)}
+              title="Quản lý thành viên"
+              aria-label="Quản lý thành viên"
+              className="shrink-0 rounded-full hover:bg-primary/10"
+            >
+              <UserPlus className="size-5" />
+            </Button>
+          )}
         </div>
       </div>
+
+      {chat.type === "group" && (
+        <CreateGroupModal
+          open={addMemberOpen}
+          onClose={() => setAddMemberOpen(false)}
+          targetGroup={chat}
+        />
+      )}
     </header>
   );
 };

@@ -1,5 +1,5 @@
 import api from "@/lib/axios";
-import type { ConversationResponse, Message } from "@/types/chat";
+import type { Conversation, ConversationResponse, Message } from "@/types/chat";
 
 interface FetchMessageProps {
   messages: Message[];
@@ -58,6 +58,35 @@ export const chatService = {
 
   async markAsRead(conversationId: string) {
     const res = await api.patch(`/conversations/${conversationId}/read`);
+    return res.data.conversation;
+  },
+
+  async createConversation(
+    type: "direct" | "group",
+    name: string,
+    memberIds: string[],
+  ): Promise<Conversation> {
+    const res = await api.post("/conversations", { type, name, memberIds });
+    return res.data.conversation;
+  },
+
+  async addGroupMembers(
+    conversationId: string,
+    memberIds: string[],
+  ): Promise<Conversation> {
+    const res = await api.post(`/conversations/${conversationId}/members`, {
+      memberIds,
+    });
+    return res.data.conversation;
+  },
+
+  async removeGroupMember(
+    conversationId: string,
+    memberId: string,
+  ): Promise<Conversation | null> {
+    const res = await api.delete(
+      `/conversations/${conversationId}/members/${memberId}`,
+    );
     return res.data.conversation;
   },
 };
