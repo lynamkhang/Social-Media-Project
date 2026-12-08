@@ -24,21 +24,27 @@ io.on("connection", (socket) => {
   // Personal room lets any controller emit to participants without syncing conversation rooms
   socket.join(userId);
 
-  if (!onlineUsers.has(userId)) {
+  const wasOffline = !onlineUsers.has(userId);
+  if (wasOffline) {
     onlineUsers.set(userId, new Set());
   }
   onlineUsers.get(userId).add(socket.id);
-  io.emit("online-users", Array.from(onlineUsers.keys()));
+
+  const onlineIds = Array.from(onlineUsers.keys());
+  if (wasOffline) {
+    io.emit("online-users", onlineIds);
+  } else {
+    socket.emit("online-users", onlineIds);
+  }
 
   socket.on("disconnect", () => {
     const sockets = onlineUsers.get(userId);
-    if (sockets) {
-      sockets.delete(socket.id);
-      if (sockets.size === 0) {
-        onlineUsers.delete(userId);
-      }
+    if (!sockets) return;
+    sockets.delete(socket.id);
+    if (sockets.size === 0) {
+      onlineUsers.delete(userId);
+      io.emit("online-users", Array.from(onlineUsers.keys()));
     }
-    io.emit("online-users", Array.from(onlineUsers.keys()));
   });
 });
 

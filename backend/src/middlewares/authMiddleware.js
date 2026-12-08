@@ -3,7 +3,7 @@ import User from "../models/User.js";
 
 export const verifyUserFromToken = async (token) => {
   const decoded = jwt.verify(token, process.env.ACCESS_TOKEN_SECRET);
-  return User.findById(decoded.userId).select("-passwordHash");
+  return User.findById(decoded.userId).select("-passwordHash").lean();
 };
 
 // authorization
