@@ -15,7 +15,9 @@ export const socketAuthMiddleware = async (socket, next) => {
     socket.user = user;
     return next();
   } catch (error) {
-    console.error("Lỗi khi verify JWT trong socketMiddleware", error);
+    if (error?.name !== "TokenExpiredError") {
+      console.error("Lỗi khi verify JWT trong socketMiddleware", error);
+    }
     return next(new Error("Unauthorized"));
   }
 };

@@ -20,7 +20,9 @@ export const protectedRoute = async (req, res, next) => {
     try {
       user = await verifyUserFromToken(token);
     } catch (err) {
-      console.error(err);
+      if (err?.name !== "TokenExpiredError") {
+        console.error(err);
+      }
       return res
         .status(401)
         .json({ message: "Access token expired or incorrect" });
