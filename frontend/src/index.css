@@ -94,19 +94,8 @@
     --shadow-glow: 0 0 40px hsl(var(--primary) / 0.25);
     --shadow-bubble: 0 4px 20px -4px hsl(221.2 83.2% 53.3% / 0.2);
 
-    /* Sidebar */
-    --sidebar-background: 0 0% 100%;
-    --sidebar-foreground: 222.2 47.4% 11.2%;
-    --sidebar-primary: 221.2 83.2% 53.3%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 214 100% 97%;
-    --sidebar-accent-foreground: 221.2 83.2% 45%;
-    --sidebar-border: 214.3 31.8% 91.4%;
-    --sidebar-ring: 221.2 83.2% 53.3%;
-
     /* Animations */
     --transition-smooth: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-    --transition-bounce: all 0.4s cubic-bezier(0.68, -0.55, 0.265, 1.55);
   }
 
   .dark {
@@ -175,18 +164,8 @@
     );
 
     /* Dark shadows with glow */
-    --shadow-soft: 0 8px 32px -8px hsl(217.2 91.2% 59.8% / 0.25);
     --shadow-glow: 0 0 40px hsl(var(--primary) / 0.4);
     --shadow-bubble: 0 4px 20px -4px hsl(217.2 91.2% 59.8% / 0.3);
-
-    --sidebar-background: 222.2 47.4% 11.2%;
-    --sidebar-foreground: 210 40% 98%;
-    --sidebar-primary: 217.2 91.2% 59.8%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 217.2 32.6% 17.5%;
-    --sidebar-accent-foreground: 210 40% 98%;
-    --sidebar-border: 217.2 32.6% 20%;
-    --sidebar-ring: 217.2 91.2% 59.8%;
   }
 
   body {
@@ -202,10 +181,6 @@
 
   .dark .glass {
     @apply backdrop-blur-xl bg-gradient-to-br from-white/10 to-white/5 border border-white/20;
-  }
-
-  .glass-strong {
-    @apply backdrop-blur-2xl bg-gradient-to-br from-card/90 to-card/60 border border-border/70;
   }
 
   /* Chat bubble variants */
@@ -231,29 +206,13 @@
     background: var(--gradient-chat);
   }
 
-  .bg-gradient-accent {
-    background: var(--gradient-accent);
-  }
-
-  .bg-gradient-glass {
-    background: var(--gradient-glass);
-  }
-
   .bg-gradient-blue {
     background: var(--gradient-blue);
   }
 
   /* Shadows */
-  .shadow-soft {
-    box-shadow: var(--shadow-soft);
-  }
-
   .shadow-glow {
     box-shadow: var(--shadow-glow);
-  }
-
-  .shadow-bubble {
-    box-shadow: var(--shadow-bubble);
   }
 
   /* Scrollbar */
@@ -267,10 +226,6 @@
   }
 
   /* Animations */
-  .transition-bounce {
-    transition: var(--transition-bounce);
-  }
-
   .transition-smooth {
     transition: var(--transition-smooth);
   }
