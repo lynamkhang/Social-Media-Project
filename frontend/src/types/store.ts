@@ -42,6 +42,7 @@ export interface ChatState {
 
   setActiveConversation: (id: string | null) => void;
   setDraftConversation: (convo: Conversation | null) => void;
+  selectConversation: (convo: Conversation) => Promise<void>;
   fetchConversations: () => Promise<void>;
   fetchMessages: (conversationId?: string) => Promise<void>;
   sendDirectMessage: (

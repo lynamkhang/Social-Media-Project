@@ -73,7 +73,7 @@ const ChatWindowBody = () => {
           const origIndex = messages.length - 1 - revIndex;
           return (
             <MessageItem
-              key={message._id}
+              key={message.clientKey ?? message._id}
               message={message}
               prevMessage={messages[origIndex - 1]}
               sender={selectedConvo?.participants.find(

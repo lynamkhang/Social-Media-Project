@@ -7,15 +7,9 @@ import UnreadCountBadge from "./UnreadCountBadge";
 import GroupChatAvatar from "./GroupChatAvatar";
 
 const GroupChatCard = ({ convo }: { convo: Conversation }) => {
-  const { user } = useAuthStore();
-  const {
-    activeConversationId,
-    setActiveConversation,
-    setDraftConversation,
-    messages,
-    fetchMessages,
-    markAsRead,
-  } = useChatStore();
+  const user = useAuthStore((s) => s.user);
+  const isActive = useChatStore((s) => s.activeConversationId === convo._id);
+  const selectConversation = useChatStore((s) => s.selectConversation);
 
   if (!user) return null;
 
@@ -36,24 +30,13 @@ const GroupChatCard = ({ convo }: { convo: Conversation }) => {
         ? `${senderLabel}: ${lastMsg.content ?? ""}`
         : (lastMsg.content ?? "");
 
-  const handleSelectConversation = async (id: string) => {
-    setActiveConversation(id);
-    setDraftConversation(null);
-    if (unreadCount > 0) {
-      markAsRead(id);
-    }
-    if (!messages[id]) {
-      await fetchMessages(id);
-    }
-  };
-
   return (
     <ChatCard
       convoId={convo._id}
       name={name}
       timestamp={lastMsg?.createdAt ? new Date(lastMsg.createdAt) : undefined}
-      isActive={activeConversationId === convo._id}
-      onSelect={handleSelectConversation}
+      isActive={isActive}
+      onSelect={() => selectConversation(convo)}
       unreadCount={unreadCount}
       leftSection={
         <>

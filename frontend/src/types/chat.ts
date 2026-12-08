@@ -52,6 +52,7 @@ export interface ConversationResponse {
 
 export interface Message {
   _id: string;
+  clientKey?: string;
   conversationId: string;
   senderId: string;
   content: string | null;

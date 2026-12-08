@@ -9,42 +9,22 @@ import UnreadCountBadge from "./UnreadCountBadge";
 import { useSocketStore } from "@/stores/useSocketStore";
 
 const DirectMessageCard = ({ convo }: { convo: Conversation }) => {
-  const { user } = useAuthStore();
-  const {
-    activeConversationId,
-    setActiveConversation,
-    setDraftConversation,
-    messages,
-    fetchMessages,
-    markAsRead,
-  } = useChatStore();
-  const { onlineUsers } = useSocketStore();
+  const user = useAuthStore((s) => s.user);
+  const isActive = useChatStore((s) => s.activeConversationId === convo._id);
+  const selectConversation = useChatStore((s) => s.selectConversation);
+  const otherUser = user
+    ? convo.participants.find((p) => p._id !== user._id)
+    : undefined;
+  const isOnline = useSocketStore((s) =>
+    otherUser ? s.onlineUsers.includes(otherUser._id) : false,
+  );
 
-  if (!user) return null;
-
-  const otherUser = convo.participants.find((p) => p._id !== user._id);
-  if (!otherUser) return null;
+  if (!user || !otherUser) return null;
 
   const unreadCount = convo.unreadCounts?.[user._id] ?? 0;
   const lastMessage = convo.isplaceholder
     ? "Các bạn đã là bạn bè. Bắt đầu cuộc trò chuyện!"
     : (convo.lastMessage?.content ?? "");
-
-  const handleSelectConversation = async (id: string) => {
-    setActiveConversation(id);
-    if (convo.isplaceholder) {
-      setDraftConversation(convo);
-      return;
-    }
-
-    setDraftConversation(null);
-    if (unreadCount > 0) {
-      markAsRead(id);
-    }
-    if (!messages[id]) {
-      await fetchMessages(id);
-    }
-  };
 
   return (
     <ChatCard
@@ -55,8 +35,8 @@ const DirectMessageCard = ({ convo }: { convo: Conversation }) => {
           ? new Date(convo.lastMessage.createdAt)
           : undefined
       }
-      isActive={activeConversationId === convo._id}
-      onSelect={handleSelectConversation}
+      isActive={isActive}
+      onSelect={() => selectConversation(convo)}
       unreadCount={unreadCount}
       leftSection={
         <>
@@ -65,12 +45,7 @@ const DirectMessageCard = ({ convo }: { convo: Conversation }) => {
             name={otherUser.fullName ?? ""}
             avatarUrl={otherUser.avatarUrl ?? undefined}
           />
-          {/* todo: socket io */}
-          <StatusBadge
-            status={
-              onlineUsers.includes(otherUser?._id ?? "") ? "online" : "offline"
-            }
-          />
+          <StatusBadge status={isOnline ? "online" : "offline"} />
           {unreadCount > 0 && <UnreadCountBadge unreadCount={unreadCount} />}
         </>
       }

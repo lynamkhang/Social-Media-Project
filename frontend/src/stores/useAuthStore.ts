@@ -3,7 +3,6 @@ import { toast } from "sonner";
 import { authService } from "@/services/authService";
 import type { AuthState } from "@/types/store";
 import { persist } from "zustand/middleware";
-import { useChatStore } from "./useChatStore";
 
 export const useAuthStore = create<AuthState>()(
   persist(
@@ -20,7 +19,6 @@ export const useAuthStore = create<AuthState>()(
         set({ accessToken: null, user: null, loading: false });
         localStorage.removeItem("auth-storage");
         localStorage.removeItem("chat-storage");
-        useChatStore.getState().reset();
       },
 
       signUp: async (username, password, email, fullname) => {
@@ -45,7 +43,6 @@ export const useAuthStore = create<AuthState>()(
 
           localStorage.removeItem("auth-storage");
           localStorage.removeItem("chat-storage");
-          useChatStore.getState().reset();
 
           const { accessToken } = await authService.signIn(
             identifier,
@@ -54,7 +51,6 @@ export const useAuthStore = create<AuthState>()(
           get().setAccessToken(accessToken);
 
           await get().fetchMe();
-          useChatStore.getState().fetchConversations();
 
           toast.success("Đăng nhập thành công!");
         } catch (error) {

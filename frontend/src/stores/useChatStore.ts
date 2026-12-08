@@ -13,8 +13,50 @@ const normalizeMessage = (msg: Message, currentUserId?: string): Message => {
   return { ...msg, senderId, isOwn: senderId === currentUserId };
 };
 
-const appendUnique = (items: Message[], msg: Message) =>
-  items.some((m) => m._id === msg._id) ? items : [...items, msg];
+const mergeIncomingMessage = (items: Message[], incoming: Message) => {
+  if (items.some((m) => m._id === incoming._id)) return items;
+  if (incoming.isOwn) {
+    const tempIdx = items.findIndex(
+      (m) => m._id.startsWith("temp-") && m.content === incoming.content,
+    );
+    if (tempIdx !== -1) {
+      return items.map((m, i) =>
+        i === tempIdx ? { ...incoming, clientKey: m.clientKey ?? m._id } : m,
+      );
+    }
+  }
+  return [...items, incoming];
+};
+
+const replaceTempMessage = (
+  items: Message[],
+  tempId: string,
+  sent: Message,
+) =>
+  items.some((m) => m._id === sent._id)
+    ? items.filter((m) => m._id !== tempId)
+    : items.map((m) =>
+        m._id === tempId ? { ...sent, clientKey: m.clientKey ?? tempId } : m,
+      );
+
+const createTempMessage = (
+  conversationId: string,
+  senderId: string,
+  content: string,
+  mediaUrls?: string[],
+): Message => {
+  const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  return {
+    _id: tempId,
+    clientKey: tempId,
+    conversationId,
+    senderId,
+    content,
+    mediaUrls,
+    createdAt: new Date().toISOString(),
+    isOwn: true,
+  };
+};
 
 const bumpConversation = (
   conversations: Conversation[],
@@ -46,6 +88,45 @@ const buildOwnLastMessage = (sent: Message): LastMessage => {
   };
 };
 
+const bumpOwnSent = (
+  conversations: Conversation[],
+  convoId: string,
+  msg: Message,
+) =>
+  bumpConversation(conversations, convoId, {
+    seenBy: [],
+    lastMessageAt: msg.createdAt,
+    lastMessage: buildOwnLastMessage(msg),
+  });
+
+const applyOptimistic = (state: ChatState, key: string, msg: Message) => ({
+  messages: {
+    ...state.messages,
+    [key]: {
+      items: [...(state.messages[key]?.items ?? []), msg],
+      hasMore: state.messages[key]?.hasMore ?? false,
+      nextCursor: state.messages[key]?.nextCursor ?? null,
+    },
+  },
+  conversations: bumpOwnSent(state.conversations, key, msg),
+});
+
+const rollbackOptimistic = (
+  state: ChatState,
+  key: string,
+  tempId: string,
+  prevConversations: Conversation[],
+) => ({
+  messages: {
+    ...state.messages,
+    [key]: {
+      ...state.messages[key],
+      items: (state.messages[key]?.items ?? []).filter((m) => m._id !== tempId),
+    },
+  },
+  conversations: prevConversations,
+});
+
 export const useChatStore = create<ChatState>()(
   persist(
     (set, get) => ({
@@ -58,6 +139,21 @@ export const useChatStore = create<ChatState>()(
 
       setActiveConversation: (id) => set({ activeConversationId: id }),
       setDraftConversation: (convo) => set({ draftConversation: convo }),
+      selectConversation: async (convo) => {
+        const userId = useAuthStore.getState().user?._id ?? "";
+        set({
+          activeConversationId: convo._id,
+          draftConversation: convo.isplaceholder ? convo : null,
+        });
+        if (convo.isplaceholder) return;
+
+        if ((convo.unreadCounts?.[userId] ?? 0) > 0) {
+          get().markAsRead(convo._id);
+        }
+        if (!get().messages[convo._id]) {
+          await get().fetchMessages(convo._id);
+        }
+      },
       reset: () => {
         set({
           conversations: [],
@@ -122,12 +218,22 @@ export const useChatStore = create<ChatState>()(
         }
       },
       sendDirectMessage: async (recipientId, content, mediaUrls) => {
+        const { activeConversationId, draftConversation, conversations } =
+          get();
+        const userId = useAuthStore.getState().user?._id ?? "";
+        const isDraft =
+          !!draftConversation && activeConversationId === draftConversation._id;
+        const targetKey = activeConversationId;
+        const optimisticMsg = targetKey
+          ? createTempMessage(targetKey, userId, content, mediaUrls)
+          : null;
+        const prevConversations = conversations;
+
+        if (targetKey && optimisticMsg) {
+          set((state) => applyOptimistic(state, targetKey, optimisticMsg));
+        }
+
         try {
-          const { activeConversationId, draftConversation } = get();
-          const userId = useAuthStore.getState().user?._id;
-          const isDraft =
-            !!draftConversation &&
-            activeConversationId === draftConversation._id;
           const sent = normalizeMessage(
             await chatService.sendDirectMessage(
               recipientId,
@@ -139,35 +245,65 @@ export const useChatStore = create<ChatState>()(
           );
           const convoId = sent.conversationId;
 
-          set((state) => ({
-            activeConversationId: convoId,
-            draftConversation: isDraft ? null : state.draftConversation,
-            messages: {
-              ...state.messages,
-              [convoId]: {
-                items: appendUnique(state.messages[convoId]?.items ?? [], sent),
-                hasMore: state.messages[convoId]?.hasMore ?? false,
-                nextCursor: state.messages[convoId]?.nextCursor ?? null,
-              },
-            },
-            conversations: bumpConversation(state.conversations, convoId, {
-              seenBy: [],
-              lastMessageAt: sent.createdAt,
-              lastMessage: buildOwnLastMessage(sent),
-            }),
-          }));
+          set((state) => {
+            const nextMessages = { ...state.messages };
+            if (isDraft && targetKey && optimisticMsg) {
+              const draftItems = replaceTempMessage(
+                nextMessages[targetKey]?.items ?? [],
+                optimisticMsg._id,
+                sent,
+              );
+              delete nextMessages[targetKey];
+              nextMessages[convoId] = {
+                items: draftItems,
+                hasMore: false,
+                nextCursor: null,
+              };
+            } else {
+              const existingItems = nextMessages[convoId]?.items ?? [];
+              nextMessages[convoId] = {
+                items: optimisticMsg
+                  ? replaceTempMessage(existingItems, optimisticMsg._id, sent)
+                  : mergeIncomingMessage(existingItems, sent),
+                hasMore: nextMessages[convoId]?.hasMore ?? false,
+                nextCursor: nextMessages[convoId]?.nextCursor ?? null,
+              };
+            }
+
+            return {
+              activeConversationId: convoId,
+              draftConversation: isDraft ? null : state.draftConversation,
+              messages: nextMessages,
+              conversations: bumpOwnSent(state.conversations, convoId, sent),
+            };
+          });
 
           if (isDraft) {
             await get().fetchConversations();
           }
         } catch (error) {
+          if (targetKey && optimisticMsg) {
+            set((state) =>
+              rollbackOptimistic(state, targetKey, optimisticMsg._id, prevConversations),
+            );
+          }
           console.error("Lỗi xảy ra khi gửi tin nhắn trực tiếp:", error);
           throw error;
         }
       },
       sendGroupMessage: async (conversationId, content, mediaUrls) => {
+        const userId = useAuthStore.getState().user?._id ?? "";
+        const optimisticMsg = createTempMessage(
+          conversationId,
+          userId,
+          content,
+          mediaUrls,
+        );
+        const prevConversations = get().conversations;
+
+        set((state) => applyOptimistic(state, conversationId, optimisticMsg));
+
         try {
-          const userId = useAuthStore.getState().user?._id;
           const sent = normalizeMessage(
             await chatService.sendGroupMessage(
               conversationId,
@@ -181,25 +317,20 @@ export const useChatStore = create<ChatState>()(
             messages: {
               ...state.messages,
               [conversationId]: {
-                items: appendUnique(
+                ...state.messages[conversationId],
+                items: replaceTempMessage(
                   state.messages[conversationId]?.items ?? [],
+                  optimisticMsg._id,
                   sent,
                 ),
-                hasMore: state.messages[conversationId]?.hasMore ?? false,
-                nextCursor: state.messages[conversationId]?.nextCursor ?? null,
               },
             },
-            conversations: bumpConversation(
-              state.conversations,
-              conversationId,
-              {
-                seenBy: [],
-                lastMessageAt: sent.createdAt,
-                lastMessage: buildOwnLastMessage(sent),
-              },
-            ),
+            conversations: bumpOwnSent(state.conversations, conversationId, sent),
           }));
         } catch (error) {
+          set((state) =>
+            rollbackOptimistic(state, conversationId, optimisticMsg._id, prevConversations),
+          );
           console.error("Lỗi xảy ra khi gửi tin nhắn nhóm:", error);
           throw error;
         }
@@ -220,7 +351,7 @@ export const useChatStore = create<ChatState>()(
               ? {
                   ...state.messages,
                   [convoId]: {
-                    items: appendUnique(prevBucket?.items ?? [], normalized),
+                    items: mergeIncomingMessage(prevBucket?.items ?? [], normalized),
                     hasMore: prevBucket?.hasMore ?? false,
                     nextCursor: prevBucket?.nextCursor ?? null,
                   },
@@ -325,3 +456,12 @@ export const useChatStore = create<ChatState>()(
     },
   ),
 );
+
+useAuthStore.subscribe((state, prev) => {
+  if (prev.user && !state.user) {
+    useChatStore.getState().reset();
+  } else if (state.user && prev.user?._id !== state.user._id) {
+    useChatStore.getState().reset();
+    useChatStore.getState().fetchConversations();
+  }
+});

@@ -51,6 +51,7 @@ const MessageItem = ({
   }
 
   const emojiSizeClass = getEmojiSizeClass(message.content);
+  const isSending = message._id.startsWith("temp-");
   const isGroupBreak =
     !prevMessage ||
     message.senderId !== prevMessage.senderId ||
@@ -92,7 +93,8 @@ const MessageItem = ({
         )}
         <div
           className={cn(
-            "break-words",
+            "break-words transition-opacity duration-150",
+            isSending && "opacity-70",
             emojiSizeClass
               ? `${emojiSizeClass} px-1 py-0.5`
               : cn(
@@ -121,7 +123,11 @@ const MessageItem = ({
                 : "bg-muted text-muted-foreground",
             )}
           >
-            {lastMessageStatus === "seen" ? "Đã xem" : "Đã gửi"}
+            {isSending
+              ? "Đang gửi..."
+              : lastMessageStatus === "seen"
+                ? "Đã xem"
+                : "Đã gửi"}
           </span>
         )}
       </div>

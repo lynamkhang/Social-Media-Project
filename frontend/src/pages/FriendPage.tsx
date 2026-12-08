@@ -10,6 +10,7 @@ import {
 import { useFriendStore } from "@/stores/useFriendStore";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import UserAvatar from "@/components/profile/UserAvatar";
 
 type FriendTab = "suggestions" | "requests" | "friends";
 
@@ -157,10 +158,10 @@ const FriendPage = () => {
                   className="flex flex-col justify-between rounded-xl border bg-white p-4 shadow-sm"
                 >
                   <div className="flex items-center gap-3">
-                    <img
-                      src={u.avatarUrl || "/user.png"}
-                      alt={u.fullName}
-                      className="size-14 rounded-full object-cover shrink-0"
+                    <UserAvatar
+                      type="sidebar"
+                      name={u.fullName}
+                      avatarUrl={u.avatarUrl}
                     />
                     <div className="min-w-0">
                       <p className="truncate font-semibold text-slate-800">
@@ -213,10 +214,10 @@ const FriendPage = () => {
                     className="flex flex-col justify-between rounded-xl border bg-white p-4 shadow-sm"
                   >
                     <div className="flex items-center gap-3">
-                      <img
-                        src={req.from?.avatarUrl || "/user.png"}
-                        alt={req.from?.fullName}
-                        className="size-14 rounded-full object-cover shrink-0"
+                      <UserAvatar
+                        type="sidebar"
+                        name={req.from?.fullName ?? ""}
+                        avatarUrl={req.from?.avatarUrl}
                       />
                       <div className="min-w-0">
                         <p className="truncate font-semibold text-slate-800">
@@ -270,10 +271,10 @@ const FriendPage = () => {
                     className="flex items-center justify-between gap-3 rounded-xl border bg-white p-4 shadow-sm"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <img
-                        src={req.to?.avatarUrl || "/user.png"}
-                        alt={req.to?.fullName}
-                        className="size-12 rounded-full object-cover shrink-0"
+                      <UserAvatar
+                        type="sidebar"
+                        name={req.to?.fullName ?? ""}
+                        avatarUrl={req.to?.avatarUrl}
                       />
                       <div className="min-w-0">
                         <p className="truncate font-semibold text-slate-800">
@@ -306,10 +307,10 @@ const FriendPage = () => {
                   className="flex items-center justify-between gap-3 rounded-xl border bg-white p-4 shadow-sm"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <img
-                      src={f.avatarUrl || "/user.png"}
-                      alt={f.fullName}
-                      className="size-12 rounded-full object-cover shrink-0"
+                    <UserAvatar
+                      type="sidebar"
+                      name={f.fullName}
+                      avatarUrl={f.avatarUrl}
                     />
                     <p className="truncate font-semibold text-slate-800">
                       {f.fullName}

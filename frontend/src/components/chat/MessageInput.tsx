@@ -15,7 +15,6 @@ const MessageInput = ({ selectedConvo }: { selectedConvo: Conversation }) => {
   const friends = useFriendStore((s) => s.friends);
   const friendsLoading = useFriendStore((s) => s.loading);
   const [value, setValue] = useState("");
-  const [sending, setSending] = useState(false);
 
   if (!user) return null;
 
@@ -41,9 +40,8 @@ const MessageInput = ({ selectedConvo }: { selectedConvo: Conversation }) => {
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const content = value.trim();
-    if (!content || sending) return;
+    if (!content) return;
 
-    setSending(true);
     setValue("");
 
     try {
@@ -56,8 +54,6 @@ const MessageInput = ({ selectedConvo }: { selectedConvo: Conversation }) => {
     } catch {
       setValue(content);
       toast.error("Lỗi xảy ra khi gửi tin nhắn. Bạn hãy thử lại!");
-    } finally {
-      setSending(false);
     }
   };
 
@@ -90,7 +86,7 @@ const MessageInput = ({ selectedConvo }: { selectedConvo: Conversation }) => {
       <Button
         type="submit"
         className="h-11 px-4 rounded-full bg-gradient-chat hover:shadow-glow transition-smooth hover:scale-105"
-        disabled={!value.trim() || sending}
+        disabled={!value.trim()}
       >
         <Send className="size-5 text-white" />
       </Button>
