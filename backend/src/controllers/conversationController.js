@@ -393,7 +393,10 @@ export const removeGroupMember = async (req, res) => {
     conversation.unreadCounts?.delete(memberId);
 
     if (conversation.participants.length === 0) {
-      await Conversation.findByIdAndDelete(conversationId);
+      await Promise.all([
+        Conversation.findByIdAndDelete(conversationId),
+        Message.deleteMany({ conversationId }),
+      ]);
       io.to(memberId).emit("conversation-removed", { conversationId });
       return res.status(200).json({ conversation: null });
     }
