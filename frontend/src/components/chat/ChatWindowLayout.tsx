@@ -10,6 +10,7 @@ const ChatWindowLayout = () => {
     activeConversationId,
     conversations,
     draftConversation,
+    messages,
     messageLoading: loading,
   } = useChatStore();
 
@@ -23,7 +24,10 @@ const ChatWindowLayout = () => {
     return <ChatWelcomeScreen />;
   }
 
-  if (loading) {
+  const hasLoadedInitial =
+    !!activeConversationId && !!messages[activeConversationId];
+
+  if (loading && !hasLoadedInitial) {
     return (
       <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
         Đang tải tin nhắn...
