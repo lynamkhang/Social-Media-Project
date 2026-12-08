@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { io, type Socket } from "socket.io-client";
+import { refreshAccessToken } from "@/lib/axios";
 import { useAuthStore } from "./useAuthStore";
 import { useChatStore } from "./useChatStore";
 import { useFriendStore } from "./useFriendStore";
@@ -17,11 +18,21 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     if (!accessToken || existingSocket) return;
 
     const socket: Socket = io(baseURL, {
-      auth: { token: accessToken },
+      auth: (cb) => cb({ token: useAuthStore.getState().accessToken }),
       transports: ["websocket"],
     });
 
     set({ socket });
+
+    socket.on("connect_error", async (err) => {
+      if (err.message !== "Unauthorized") return;
+      try {
+        await refreshAccessToken();
+        if (get().socket === socket) socket.connect();
+      } catch {
+        useAuthStore.getState().clearState();
+      }
+    });
 
     socket.on("online-users", (userIds: string[]) => {
       set({ onlineUsers: userIds });

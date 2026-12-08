@@ -25,6 +25,22 @@ api.interceptors.request.use((config) => {
 
 let refreshPromise: Promise<string> | null = null;
 
+export const refreshAccessToken = () => {
+  if (!refreshPromise) {
+    refreshPromise = api
+      .post("/auth/refresh", {}, { withCredentials: true })
+      .then((res) => {
+        const newAccessToken: string = res.data.accessToken;
+        useAuthStore.getState().setAccessToken(newAccessToken);
+        return newAccessToken;
+      })
+      .finally(() => {
+        refreshPromise = null;
+      });
+  }
+  return refreshPromise;
+};
+
 // Call refresh api when access token expires
 api.interceptors.response.use(
   (res) => res,
@@ -48,20 +64,7 @@ api.interceptors.response.use(
       originalRequest._retry = true;
 
       try {
-        if (!refreshPromise) {
-          refreshPromise = api
-            .post("/auth/refresh", {}, { withCredentials: true })
-            .then((res) => {
-              const newAccessToken: string = res.data.accessToken;
-              useAuthStore.getState().setAccessToken(newAccessToken);
-              return newAccessToken;
-            })
-            .finally(() => {
-              refreshPromise = null;
-            });
-        }
-
-        const newAccessToken = await refreshPromise;
+        const newAccessToken = await refreshAccessToken();
         originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
         return api(originalRequest);
       } catch (refreshError) {

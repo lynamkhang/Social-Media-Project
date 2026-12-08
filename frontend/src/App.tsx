@@ -13,17 +13,17 @@ import { useSocketStore } from "./stores/useSocketStore";
 import { useEffect } from "react";
 
 function App() {
-  const accessToken = useAuthStore((s) => s.accessToken);
+  const isAuthenticated = useAuthStore((s) => Boolean(s.accessToken));
   const connectSocket = useSocketStore((s) => s.connectSocket);
   const disconnectSocket = useSocketStore((s) => s.disconnectSocket);
 
   useEffect(() => {
-    if (accessToken) {
+    if (isAuthenticated) {
       connectSocket();
     }
 
     return () => disconnectSocket();
-  }, [accessToken, connectSocket, disconnectSocket]);
+  }, [isAuthenticated, connectSocket, disconnectSocket]);
 
   return (
     <>
