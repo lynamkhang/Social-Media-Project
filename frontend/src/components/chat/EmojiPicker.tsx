@@ -32,10 +32,10 @@ const EmojiPicker = ({ onChange }: EmojiPickerProps) => {
         variant="ghost"
         size="icon"
         onClick={() => setOpen((prev) => !prev)}
-        className="size-8 hover:bg-primary/10 transition-smooth"
+        className="size-9 rounded-full hover:bg-primary/10 transition-smooth"
         aria-label="Chọn emoji"
       >
-        <Smile className="size-4" />
+        <Smile className="size-5" />
       </Button>
 
       {open && (

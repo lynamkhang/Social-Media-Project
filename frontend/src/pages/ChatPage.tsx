@@ -4,9 +4,9 @@ import { SidebarProvider } from "@/components/ui/sidebar"
 
 const ChatPage = () => {
   return (
-    <SidebarProvider className="min-h-0 flex-1">
+    <SidebarProvider className="h-[calc(100dvh-4rem)] min-h-0 overflow-hidden">
       <AppSidebar />
-      <div className="flex flex-1 w-full p-2">
+      <div className="flex flex-1 min-h-0 w-full p-2 overflow-hidden">
         <ChatWindowLayout />
       </div>
     </SidebarProvider>

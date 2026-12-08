@@ -45,15 +45,15 @@ const MessageInput = ({ selectedConvo }: { selectedConvo: Conversation }) => {
   return (
     <form
       onSubmit={handleSend}
-      className="flex items-center gap-2 p-3 min-h-[56px] bg-background"
+      className="flex items-center gap-2.5 px-4 py-3.5 min-h-[68px] bg-background"
     >
       <Button
         type="button"
         variant="ghost"
         size="icon"
-        className="hover:bg-primary/10 transition-smooth"
+        className="size-10 rounded-full hover:bg-primary/10 transition-smooth"
       >
-        <ImagePlus className="size-4" />
+        <ImagePlus className="size-5" />
       </Button>
 
       <div className="flex-1 relative">
@@ -61,7 +61,7 @@ const MessageInput = ({ selectedConvo }: { selectedConvo: Conversation }) => {
           value={value}
           onChange={(e) => setValue(e.target.value)}
           placeholder="Aa"
-          className="pr-12 h-9 bg-white border-border/50 focus:border-primary/50 transition-smooth"
+          className="pl-4 pr-12 h-11 rounded-full text-base md:text-base bg-white border-border/50 focus:border-primary/50 transition-smooth"
         />
         <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
           <EmojiPicker onChange={(emoji) => setValue((prev) => prev + emoji)} />
@@ -70,10 +70,10 @@ const MessageInput = ({ selectedConvo }: { selectedConvo: Conversation }) => {
 
       <Button
         type="submit"
-        className="bg-gradient-chat hover:shadow-glow transition-smooth hover:scale-105"
+        className="h-11 px-4 rounded-full bg-gradient-chat hover:shadow-glow transition-smooth hover:scale-105"
         disabled={!value.trim() || sending}
       >
-        <Send className="size-4 text-white" />
+        <Send className="size-5 text-white" />
       </Button>
     </form>
   );

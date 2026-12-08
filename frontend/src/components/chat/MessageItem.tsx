@@ -10,6 +10,29 @@ interface MessageItemProps {
   lastMessageStatus: "delivered" | "seen";
 }
 
+const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const EMOJI_GRAPHEME_RE = /(?:\p{Extended_Pictographic}|\p{Regional_Indicator})/u;
+
+const getEmojiSizeClass = (content: string | null): string | null => {
+  const trimmed = content?.trim();
+  if (!trimmed) return null;
+
+  const graphemes = Array.from(segmenter.segment(trimmed), (s) => s.segment).filter(
+    (g) => g.trim() !== "",
+  );
+  if (
+    graphemes.length === 0 ||
+    graphemes.length > 6 ||
+    !graphemes.every((g) => EMOJI_GRAPHEME_RE.test(g))
+  ) {
+    return null;
+  }
+
+  if (graphemes.length === 1) return "text-5xl leading-none";
+  if (graphemes.length <= 3) return "text-3xl leading-tight";
+  return "text-2xl leading-snug";
+};
+
 const MessageItem = ({
   message,
   prevMessage,
@@ -17,6 +40,7 @@ const MessageItem = ({
   isLastMessage,
   lastMessageStatus,
 }: MessageItemProps) => {
+  const emojiSizeClass = getEmojiSizeClass(message.content);
   const isGroupBreak =
     !prevMessage ||
     message.senderId !== prevMessage.senderId ||
@@ -47,14 +71,19 @@ const MessageItem = ({
       {/* Tin nhắn */}
       <div
         className={cn(
-          "max-w-xs lg:max-w-md space-y-1 flex flex-col",
+          "max-w-sm lg:max-w-xl space-y-1 flex flex-col",
           message.isOwn ? "items-end" : "items-start",
         )}
       >
         <div
           className={cn(
-            "rounded-xl p-3 text-sm leading-relaxed break-words",
-            message.isOwn ? "chat-bubble-sent" : "chat-bubble-received",
+            "break-words",
+            emojiSizeClass
+              ? `${emojiSizeClass} px-1 py-0.5`
+              : cn(
+                  "rounded-2xl px-4 py-3 text-base leading-relaxed",
+                  message.isOwn ? "chat-bubble-sent" : "chat-bubble-received",
+                ),
           )}
         >
           {message.content}
