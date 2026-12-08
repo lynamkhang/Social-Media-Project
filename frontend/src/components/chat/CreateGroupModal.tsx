@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Search, UserMinus, UserPlus, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import { useAuthStore } from "@/stores/useAuthStore";
@@ -49,15 +49,14 @@ const CreateGroupModal = ({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [removingId, setRemovingId] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (open && !dialog.open) dialog.showModal();
+    else if (!open && dialog.open) dialog.close();
+  }, [open]);
 
   const existingMemberIds = useMemo(
     () => new Set(targetGroup?.participants.map((p) => p._id) ?? []),
@@ -138,14 +137,15 @@ const CreateGroupModal = ({
   const selectedFriends = friends.filter((f) => selectedIds.includes(f._id));
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onClick={resetAndClose}
+    <dialog
+      ref={dialogRef}
+      onClose={resetAndClose}
+      onClick={(e) => {
+        if (e.target === dialogRef.current) resetAndClose();
+      }}
+      className="m-auto w-full max-w-md rounded-2xl bg-white p-0 shadow-xl border border-border overflow-hidden backdrop:bg-black/50"
     >
-      <div
-        className="w-full max-w-md rounded-2xl bg-white shadow-xl border border-border overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div>
         <div className="flex items-center justify-between border-b px-5 py-4">
           <div className="flex items-center gap-2">
             {isAddMode ? (
@@ -331,7 +331,7 @@ const CreateGroupModal = ({
           </div>
         </form>
       </div>
-    </div>
+    </dialog>
   );
 };
 
