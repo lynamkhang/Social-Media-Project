@@ -5,196 +5,201 @@
 
 @layer base {
   :root {
-    /* Base colors - blue & white theme */
-    --background: 0 0% 100%;
-    --foreground: 222.2 47.4% 11.2%;
+    --topbar-height: 3.5rem;
 
-    /* Card system */
-    --card: 0 0% 100%;
+    /* Surface & Canvas — Editorial Minimalist Social (Light) */
+    --background: 210 40% 98%; /* #F8FAFC */
+    --foreground: 222.2 47.4% 11.2%; /* #0F172A */
+
+    --card: 0 0% 100%; /* #FFFFFF */
     --card-foreground: 222.2 47.4% 11.2%;
 
-    /* Popover system */
     --popover: 0 0% 100%;
     --popover-foreground: 222.2 47.4% 11.2%;
 
-    /* Primary - Blue */
-    --primary: 221.2 83.2% 53.3%;
+    /* Brand Primary — Cobalt Blue */
+    --primary: 221.2 83.2% 53.3%; /* #2563EB */
     --primary-foreground: 0 0% 100%;
     --primary-glow: 217.2 91.2% 59.8%;
 
-    /* Secondary - soft blue */
-    --secondary: 214 100% 97%;
+    /* Secondary & Soft Accent */
+    --secondary: 214 100% 97%; /* #EFF6FF */
     --secondary-foreground: 221.2 83.2% 45%;
 
-    /* Muted */
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
+    --muted: 210 40% 96.1%; /* #F1F5F9 */
+    --muted-foreground: 215.4 16.3% 37%; /* >= 5.5:1 on light */
 
-    /* Accent - light blue */
-    --accent: 214 95% 93%;
+    --accent: 214 95% 94%;
     --accent-foreground: 221.2 83.2% 45%;
 
-    /* Chat colors */
+    /* Editorial Secondary & Engagement Accents */
+    --accent-teal: 192 91% 36%; /* #0891B2 */
+    --engagement: 347 77% 50%; /* #E11D48 */
+
+    /* Chat Tokens */
+    --chat-canvas: 210 40% 98%;
     --chat-bubble-sent: 221.2 83.2% 53.3%;
     --chat-bubble-sent-foreground: 0 0% 100%;
-    --chat-bubble-received: 210 40% 96.1%;
+    --chat-bubble-received: 210 40% 95%;
     --chat-bubble-received-foreground: 222.2 47.4% 11.2%;
 
-    /* Status colors */
-    --online: 142.1 76.2% 36.3%;
+    /* Semantic & Status */
+    --online: 142.1 76.2% 36.3%; /* #16A34A */
     --offline: 215 16% 65%;
-
-    /* Warning */
-    --warning: 37.7 92.1% 50.2%;
+    --success: 142.1 76.2% 36.3%;
+    --success-foreground: 0 0% 100%;
+    --warning: 32 95% 44%; /* #D97706 */
     --warning-foreground: 0 0% 100%;
-
-    /* Info */
     --info: 217.2 91.2% 59.8%;
     --info-foreground: 0 0% 100%;
-
-    /* Destructive */
-    --destructive: 0 84.2% 60.2%;
+    --destructive: 0 72.2% 50.6%; /* #DC2626 */
     --destructive-foreground: 0 0% 100%;
 
-    /* Border and input */
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
+    /* Borders & Controls */
+    --border: 214.3 31.8% 90%; /* #E2E8F0 */
+    --input: 214.3 31.8% 88%;
     --ring: 221.2 83.2% 53.3%;
 
-    /* Design system values */
-    --radius: 1rem;
+    --radius: 0.75rem;
 
-    /* Gradients */
+    /* Subtle Gradients */
     --gradient-chat: linear-gradient(
       135deg,
       hsl(221.2, 83.2%, 53.3%),
       hsl(217.2, 91.2%, 59.8%)
     );
-    --gradient-accent: linear-gradient(
-      90deg,
-      hsl(214, 95%, 93%),
-      hsl(213, 94%, 85%)
+    --gradient-auth: radial-gradient(
+      115% 115% at 50% 0%,
+      hsl(214, 100%, 97%) 0%,
+      hsl(210, 40%, 98%) 55%,
+      hsl(214, 65%, 94%) 100%
     );
 
-    --gradient-glass: linear-gradient(
-      135deg,
-      hsl(0, 0%, 100%) 0%,
-      hsl(214, 100%, 97%) 100%
-    );
+    /* Minimal Elevation Shadows */
+    --shadow-soft: 0 1px 2px rgba(15, 23, 42, 0.05);
+    --shadow-popover: 0 10px 30px -8px rgba(15, 23, 42, 0.12);
+    --shadow-bubble: 0 2px 10px -3px hsl(221.2 83.2% 53.3% / 0.24);
+    --transition-smooth: 150ms cubic-bezier(0.2, 0, 0, 1);
 
-    /* pattern craft */
-    --gradient-blue: radial-gradient(
-      125% 125% at 50% 10%,
-      hsla(0, 0%, 100%, 1) 40%,
-      hsla(221.2, 83.2%, 53.3%, 0.45) 100%
-    );
-
-    /* Shadows */
-    --shadow-soft: 0 8px 32px -8px hsl(221.2 83.2% 53.3% / 0.15);
-    --shadow-glow: 0 0 40px hsl(var(--primary) / 0.25);
-    --shadow-bubble: 0 4px 20px -4px hsl(221.2 83.2% 53.3% / 0.2);
-
-    /* Animations */
-    --transition-smooth: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    /* Sidebar Tokens */
+    --sidebar: hsl(0 0% 100%);
+    --sidebar-foreground: hsl(222.2 47.4% 11.2%);
+    --sidebar-primary: hsl(221.2 83.2% 53.3%);
+    --sidebar-primary-foreground: hsl(0 0% 100%);
+    --sidebar-accent: hsl(214 100% 97%);
+    --sidebar-accent-foreground: hsl(221.2 83.2% 45%);
+    --sidebar-border: hsl(214.3 31.8% 90%);
+    --sidebar-ring: hsl(221.2 83.2% 53.3%);
   }
 
   .dark {
-    /* Dark mode - blue aesthetic */
-    --background: 222.2 47.4% 11.2%;
-    --foreground: 210 40% 98%;
+    /* Surface & Canvas — Deep Slate (Dark) */
+    --background: 222.2 47.4% 8.5%; /* #0B1120 */
+    --foreground: 210 40% 98%; /* #F8FAFC */
 
-    --card: 222.2 47.4% 14%;
+    --card: 222 40% 11.5%; /* #111827 */
     --card-foreground: 210 40% 98%;
 
-    --popover: 222.2 47.4% 14%;
+    --popover: 220 39% 14.5%; /* #162033 */
     --popover-foreground: 210 40% 98%;
 
-    --primary: 217.2 91.2% 59.8%;
+    --primary: 217.2 91.2% 59.8%; /* #3B82F6 */
     --primary-foreground: 0 0% 100%;
     --primary-glow: 217.2 91.2% 68%;
 
     --secondary: 217.2 32.6% 17.5%;
     --secondary-foreground: 210 40% 98%;
 
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
+    --muted: 217.2 32.6% 17%; /* #1E293B */
+    --muted-foreground: 215 20.2% 68%; /* >= 5.2:1 on dark */
 
     --accent: 217.2 32.6% 20%;
     --accent-foreground: 210 40% 98%;
 
-    /* Chat bubbles in dark mode */
-    --chat-bubble-sent: 217.2 91.2% 59.8%;
+    --accent-teal: 188 86% 53%; /* #22D3EE */
+    --engagement: 351 95% 71%; /* #FB7185 */
+
+    /* Chat Tokens (Dark) */
+    --chat-canvas: 222.2 47.4% 9.5%;
+    --chat-bubble-sent: 217.2 91.2% 56%;
     --chat-bubble-sent-foreground: 0 0% 100%;
     --chat-bubble-received: 217.2 32.6% 17.5%;
     --chat-bubble-received-foreground: 210 40% 98%;
 
-    /* Status colors */
+    /* Semantic & Status (Dark) */
     --online: 142.1 70.6% 45.3%;
-    --away: 45 100% 65%;
-    --offline: 215 16% 50%;
+    --offline: 215 16% 46%;
+    --success: 142.1 70.6% 45.3%;
+    --success-foreground: 222.2 47.4% 8.5%;
+    --warning: 38 92% 50%;
+    --warning-foreground: 222.2 47.4% 8.5%;
+    --info: 217.2 91.2% 64%;
+    --info-foreground: 0 0% 100%;
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 0 0% 100%;
 
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
-
-    --border: 217.2 32.6% 20%;
-    --input: 217.2 32.6% 20%;
+    /* Borders & Controls (Dark) */
+    --border: 217.2 28% 20%;
+    --input: 217.2 28% 22%;
     --ring: 217.2 91.2% 59.8%;
 
-    /* Dark mode gradients */
     --gradient-chat: linear-gradient(
       135deg,
       hsl(221.2, 83.2%, 53.3%),
       hsl(217.2, 91.2%, 59.8%)
     );
-    --gradient-accent: linear-gradient(
-      90deg,
-      hsl(217.2, 91.2%, 59.8%),
-      hsl(200, 95%, 55%)
-    );
-    --gradient-glass: linear-gradient(
-      45deg,
-      hsl(222.2, 47.4%, 11.2%) 0%,
-      hsl(217.2, 32.6%, 17.5%) 100%
+    --gradient-auth: radial-gradient(
+      115% 115% at 50% 0%,
+      hsl(221, 45%, 15%) 0%,
+      hsl(222.2, 47.4%, 8.5%) 60%,
+      hsl(224, 50%, 6.5%) 100%
     );
 
-    --gradient-purple: radial-gradient(
-      125% 125% at 50% 10%,
-      hsla(222.2, 47.4%, 11.2%, 1) 40%,
-      hsla(221.2, 83.2%, 35%, 0.45) 100%
-    );
+    --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --shadow-popover: 0 14px 36px -8px rgba(0, 0, 0, 0.55);
+    --shadow-bubble: 0 2px 12px -3px hsl(217.2 91.2% 59.8% / 0.3);
 
-    /* Dark shadows with glow */
-    --shadow-glow: 0 0 40px hsl(var(--primary) / 0.4);
-    --shadow-bubble: 0 4px 20px -4px hsl(217.2 91.2% 59.8% / 0.3);
+    --sidebar: hsl(222 40% 11.5%);
+    --sidebar-foreground: hsl(210 40% 98%);
+    --sidebar-primary: hsl(217.2 91.2% 59.8%);
+    --sidebar-primary-foreground: hsl(0 0% 100%);
+    --sidebar-accent: hsl(217.2 32.6% 18%);
+    --sidebar-accent-foreground: hsl(210 40% 98%);
+    --sidebar-border: hsl(217.2 28% 20%);
+    --sidebar-ring: hsl(217.2 91.2% 59.8%);
+  }
+
+  html {
+    scroll-padding-top: calc(var(--topbar-height) + 1rem);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   body {
-    @apply text-slate-800 dark:text-slate-200;
+    @apply bg-background text-foreground;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
   }
 }
 
-/* Chat App Utility Classes */
 @layer components {
-  .glass {
-    @apply bg-gradient-to-br from-blue-100/40 to-white/70 border-blue-200/60;
-  }
-
-  .dark .glass {
-    @apply backdrop-blur-xl bg-gradient-to-br from-white/10 to-white/5 border border-white/20;
-  }
-
   /* Chat bubble variants */
   .chat-bubble-sent {
-    @apply bg-primary/80! text-[hsl(var(--chat-bubble-sent-foreground))]! shadow-[var(--shadow-bubble)];
+    @apply bg-[hsl(var(--chat-bubble-sent))] text-[hsl(var(--chat-bubble-sent-foreground))] shadow-[var(--shadow-bubble)];
   }
 
   .chat-bubble-received {
-    @apply bg-[hsl(var(--chat-bubble-received))] text-[hsl(var(--chat-bubble-received-foreground))] border border-border/50;
+    @apply bg-[hsl(var(--chat-bubble-received))] text-[hsl(var(--chat-bubble-received-foreground))] border border-border/60;
   }
 
   /* Status indicators */
   .status-online {
-    @apply bg-[hsl(var(--online))] shadow-[0_0_8px_hsl(var(--online)/0.5)];
+    @apply bg-[hsl(var(--online))];
   }
 
   .status-offline {
@@ -206,77 +211,51 @@
     background: var(--gradient-chat);
   }
 
-  .bg-gradient-blue {
-    background: var(--gradient-blue);
-  }
-
-  /* Shadows */
-  .shadow-glow {
-    box-shadow: var(--shadow-glow);
+  .bg-gradient-auth {
+    background: var(--gradient-auth);
   }
 
   /* Scrollbar */
   .beautiful-scrollbar {
     scrollbar-width: thin;
-    scrollbar-color: #cbd5e1 transparent;
+    scrollbar-color: hsl(var(--border)) transparent;
   }
 
-  .dark .beautiful-scrollbar {
-    scrollbar-color: #475569 transparent;
-  }
-
-  /* Animations */
   .transition-smooth {
-    transition: var(--transition-smooth);
+    transition:
+      color var(--transition-smooth),
+      background-color var(--transition-smooth),
+      border-color var(--transition-smooth),
+      opacity var(--transition-smooth),
+      box-shadow var(--transition-smooth);
   }
 
-  /* Pulse ring for unread messages */
-  .pulse-ring {
-    @apply relative;
+  /* Subtle entrance for newly arriving messages only */
+  .message-enter {
+    animation: messageFadeIn 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }
 
-  .pulse-ring::before {
-    content: "";
-    @apply absolute inset-0 rounded-full bg-primary/30 animate-ping duration-[2000ms];
-  }
-
-  /* Message bounce in animation */
-  .message-bounce {
-    animation: messageSlideIn 0.4s cubic-bezier(0.68, -0.55, 0.265, 1.55) forwards;
-  }
-
-  @keyframes messageSlideIn {
-    0% {
+  @keyframes messageFadeIn {
+    from {
       opacity: 0;
-      transform: translateY(20px) scale(0.95);
+      transform: translateY(6px);
     }
-    100% {
+    to {
       opacity: 1;
-      transform: translateY(0) scale(1);
+      transform: translateY(0);
     }
   }
 }
 
-:root {
-  --sidebar: hsl(0 0% 100%);
-  --sidebar-foreground: hsl(222.2 47.4% 11.2%);
-  --sidebar-primary: hsl(221.2 83.2% 53.3%);
-  --sidebar-primary-foreground: hsl(0 0% 100%);
-  --sidebar-accent: hsl(214 100% 97%);
-  --sidebar-accent-foreground: hsl(221.2 83.2% 45%);
-  --sidebar-border: hsl(214.3 31.8% 91.4%);
-  --sidebar-ring: hsl(221.2 83.2% 53.3%);
-}
-
-.dark {
-  --sidebar: hsl(222.2 47.4% 11.2%);
-  --sidebar-foreground: hsl(210 40% 98%);
-  --sidebar-primary: hsl(217.2 91.2% 59.8%);
-  --sidebar-primary-foreground: hsl(0 0% 100%);
-  --sidebar-accent: hsl(217.2 32.6% 17.5%);
-  --sidebar-accent-foreground: hsl(210 40% 98%);
-  --sidebar-border: hsl(217.2 32.6% 20%);
-  --sidebar-ring: hsl(217.2 91.2% 59.8%);
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 @theme inline {
@@ -290,6 +269,10 @@
   --color-primary-glow: hsl(var(--primary-glow));
   --color-secondary: hsl(var(--secondary));
   --color-secondary-foreground: hsl(var(--secondary-foreground));
+  --color-accent-teal: hsl(var(--accent-teal));
+  --color-engagement: hsl(var(--engagement));
+  --color-success: hsl(var(--success));
+  --color-success-foreground: hsl(var(--success-foreground));
   --color-warning: hsl(var(--warning));
   --color-warning-foreground: hsl(var(--warning-foreground));
   --color-info: hsl(var(--info));
@@ -304,6 +287,7 @@
   --color-popover-foreground: hsl(var(--popover-foreground));
   --color-card: hsl(var(--card));
   --color-card-foreground: hsl(var(--card-foreground));
+  --color-chat-canvas: hsl(var(--chat-canvas));
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
@@ -312,7 +296,8 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
-  --font-sans: "Inter", system-ui, sans-serif;
+  --font-display: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
   --radius-lg: var(--radius);
   --radius-md: calc(var(--radius) - 2px);
   --radius-sm: calc(var(--radius) - 4px);
