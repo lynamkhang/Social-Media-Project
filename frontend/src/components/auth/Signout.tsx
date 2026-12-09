@@ -1,11 +1,12 @@
 import { LogOut } from "lucide-react";
-import { useAuthStore } from "@/stores/useAuthStore";
-import { Button } from "../ui/button";
 import { useNavigate } from "react-router";
+import { useAuthStore } from "@/stores/useAuthStore";
+import { DropdownMenuItem } from "../ui/dropdown-menu";
 
 const Signout = () => {
-  const { signOut } = useAuthStore();
+  const signOut = useAuthStore((s) => s.signOut);
   const navigate = useNavigate();
+
   const handleSignout = async () => {
     try {
       await signOut();
@@ -16,14 +17,10 @@ const Signout = () => {
   };
 
   return (
-    <Button
-      onClick={handleSignout}
-      variant="ghost"
-      className="w-full justify-start gap-2 text-red-600 hover:text-red-700 hover:bg-red-50"
-    >
-      <LogOut className="size-4" />
-      Đăng xuất
-    </Button>
+    <DropdownMenuItem variant="destructive" onSelect={handleSignout}>
+      <LogOut aria-hidden="true" />
+      <span>Đăng xuất</span>
+    </DropdownMenuItem>
   );
 };
 
