@@ -1,26 +1,45 @@
+import crypto from "crypto";
 import mongoose from "mongoose";
 
-const sessionSchema = new mongoose.Schema({
+const sessionSchema = new mongoose.Schema(
+  {
     userId: {
-        type: mongoose.Schema.Types.ObjectId,
-        ref: 'User',
-        required: true,
-        index: true
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+      index: true,
+    },
+    familyId: {
+      type: String,
+      required: true,
+      default: () => crypto.randomUUID(),
+      index: true,
     },
     refreshToken: {
-        type: String,
-        required: true,
-        unique: true
+      type: String,
+      required: true,
+      unique: true,
+    },
+    previousRefreshToken: {
+      type: String,
+      default: null,
+      index: true,
+    },
+    previousTokenExpiresAt: {
+      type: Date,
+      default: null,
     },
     expiresAt: {
-        type: Date,
-        required: true
-    }, 
-}, {
+      type: Date,
+      required: true,
+    },
+  },
+  {
     timestamps: true,
-})
+  },
+);
 
-//Delete when expires
-sessionSchema.index({expiresAt: 1}, {expireAfterSeconds: 0});
+// Delete when expired
+sessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
-export default mongoose.model('Session', sessionSchema);
+export default mongoose.model("Session", sessionSchema);

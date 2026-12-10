@@ -23,6 +23,10 @@ export const errorHandler = (err, req, res, next) => {
     return res.status(400).json({ message: "Invalid JSON body" });
   }
 
+  if (err.type === "entity.too.large") {
+    return res.status(413).json({ message: "Payload too large" });
+  }
+
   if (err.name === "CastError") {
     return res.status(400).json({ message: `Invalid ${err.path}` });
   }
@@ -34,12 +38,26 @@ export const errorHandler = (err, req, res, next) => {
     });
   }
 
+  if (err.code === 11000) {
+    return res.status(409).json({ message: "Resource already exists" });
+  }
+
   // Errors thrown on purpose with a 4xx status (e.g. multer fileFilter)
   const status = err.status || err.statusCode;
   if (status >= 400 && status < 500) {
     return res.status(status).json({ message: err.message });
   }
 
-  console.error("Unhandled error:", err);
+  console.error(
+    JSON.stringify({
+      level: "error",
+      timestamp: new Date().toISOString(),
+      method: req.method,
+      path: req.originalUrl,
+      status: 500,
+      message: err?.message,
+      stack: process.env.NODE_ENV === "production" ? undefined : err?.stack,
+    }),
+  );
   return res.status(500).json({ message: "System error" });
 };

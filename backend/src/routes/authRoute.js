@@ -28,7 +28,7 @@ router.post("/signup", authRateLimit, signUp);
 
 router.post("/signin", authRateLimit, signIn);
 
-router.post("/signout", requireCsrfHeader, signOut);
+router.post("/signout", refreshRateLimit, requireCsrfHeader, signOut);
 
 router.post("/refresh", refreshRateLimit, requireCsrfHeader, refreshToken);
 

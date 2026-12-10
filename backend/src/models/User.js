@@ -9,12 +9,15 @@ const userSchema = new mongoose.Schema(
       lowercase: true,
       trim: true,
       minlength: 3,
+      maxlength: 30,
     },
     email: {
       type: String,
       required: true,
       unique: true,
       lowercase: true,
+      trim: true,
+      maxlength: 254,
     },
     passwordHash: {
       type: String,
@@ -23,6 +26,8 @@ const userSchema = new mongoose.Schema(
     fullName: {
       type: String,
       required: true,
+      trim: true,
+      maxlength: 100,
     },
     bio: {
       type: String,
