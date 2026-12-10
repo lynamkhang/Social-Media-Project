@@ -1,13 +1,31 @@
-import mongoose from "mongoose";
 import Friend from "../models/Friend.js";
 
-// Accept only string ids so that objects such as { "$ne": null } can never
-// reach a Mongo query as an operator.
-export const isValidObjectIdString = (id) =>
-  typeof id === "string" && mongoose.Types.ObjectId.isValid(id);
+const OBJECT_ID_RE = /^[0-9a-fA-F]{24}$/;
 
-// Friend documents are stored with userA < userB (see models/Friend.js)
-const toPair = (a, b) => (a < b ? [a, b] : [b, a]);
+// Strict 24-hex check: rejects Mongo operator objects AND 12-char strings
+// that mongoose.Types.ObjectId.isValid() falsely accepts.
+export const isValidObjectIdString = (id) =>
+  typeof id === "string" && OBJECT_ID_RE.test(id);
+
+// Canonical sorted pair: Friend documents always store userA < userB
+export const toPair = (a, b) => {
+  const sa = a.toString();
+  const sb = b.toString();
+  return sa < sb ? [sa, sb] : [sb, sa];
+};
+
+export const getFriendIds = async (userId) => {
+  const me = userId.toString();
+  const friendships = await Friend.find({
+    $or: [{ userA: userId }, { userB: userId }],
+  })
+    .select("userA userB")
+    .lean();
+
+  return friendships.map((f) =>
+    f.userA.toString() === me ? f.userB.toString() : f.userA.toString(),
+  );
+};
 
 /**
  * Return the ids in `otherIds` that are NOT friends with `userId`.

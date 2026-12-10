@@ -2,318 +2,354 @@ import mongoose from "mongoose";
 import Friend from "../models/Friend.js";
 import User from "../models/User.js";
 import FriendRequest from "../models/FriendRequest.js";
-import { isValidObjectIdString } from "../utils/friendHelper.js";
-import { io } from "../socket/index.js";
+import { isValidObjectIdString, toPair } from "../utils/friendHelper.js";
+import { io, refreshUserPresence } from "../socket/index.js";
+
+const MAX_REQUEST_MESSAGE_LENGTH = 300;
 
 export const sendFriendRequest = async (req, res) => {
+  const { to, message } = req.body ?? {};
+  const from = req.user._id;
+
+  if (!isValidObjectIdString(to)) {
+    return res.status(400).json({ message: "ID người nhận không hợp lệ" });
+  }
+
+  if (message !== undefined && message !== null && typeof message !== "string") {
+    return res.status(400).json({ message: "Lời nhắn không hợp lệ" });
+  }
+
+  const trimmedMessage =
+    typeof message === "string" ? message.trim() : undefined;
+  if (trimmedMessage && trimmedMessage.length > MAX_REQUEST_MESSAGE_LENGTH) {
+    return res.status(400).json({
+      message: `Lời nhắn tối đa ${MAX_REQUEST_MESSAGE_LENGTH} ký tự`,
+    });
+  }
+
+  if (from.toString() === to) {
+    return res
+      .status(400)
+      .json({ message: "Không thể gửi lời mời kết bạn cho chính mình" });
+  }
+
+  const userExists = await User.exists({ _id: to });
+  if (!userExists) {
+    return res.status(404).json({ message: "Người dùng không tồn tại" });
+  }
+
+  const [userA, userB] = toPair(from, to);
+
+  const [alreadyFriend, existingRequest] = await Promise.all([
+    Friend.exists({ userA, userB }),
+    FriendRequest.exists({ pairKey: `${userA}_${userB}` }),
+  ]);
+
+  if (alreadyFriend) {
+    return res.status(400).json({ message: "Hai người đã là bạn bè" });
+  }
+
+  if (existingRequest) {
+    return res
+      .status(400)
+      .json({ message: "Đã có lời mời kết bạn đang chờ" });
+  }
+
+  let request;
   try {
-    const { to, message } = req.body;
-
-    const from = req.user._id;
-
-    if (typeof to !== "string" || !mongoose.Types.ObjectId.isValid(to)) {
-      return res.status(400).json({ message: "ID người nhận không hợp lệ" });
-    }
-
-    if (from.equals(to)) {
-      return res
-        .status(400)
-        .json({ message: "Không thể gửi lời mời kết bạn cho chính mình" });
-    }
-
-    const userExists = await User.exists({ _id: to });
-
-    if (!userExists) {
-      return res.status(404).json({ message: "Người dùng không tồn tại" });
-    }
-
-    let userA = from.toString();
-    let userB = to.toString();
-
-    if (userA > userB) {
-      [userA, userB] = [userB, userA];
-    }
-
-    const [alreadyFriend, existingRequest] = await Promise.all([
-      Friend.findOne({ userA, userB }),
-      FriendRequest.findOne({
-        $or: [
-          { from, to },
-          { from: to, to: from },
-        ],
-      }),
-    ]);
-
-    if (alreadyFriend) {
-      return res.status(400).json({ message: "Hai người đã là bạn bè" });
-    }
-
-    if (existingRequest) {
-      return res
-        .status(400)
-        .json({ message: "Đã có lời mời kết bạn đang chờ" });
-    }
-
-    const request = await FriendRequest.create({
+    request = await FriendRequest.create({
       from,
       to,
-      message,
+      message: trimmedMessage,
     });
-
-    await request.populate("to", "_id username fullName avatarUrl");
-
-    return res
-      .status(200)
-      .json({ message: "Gửi lời mời kết bạn thành công", request });
   } catch (error) {
-    console.log("Error when sending friend request", error);
-    return res.status(500).json({ message: "System error" });
+    if (error?.code === 11000) {
+      return res
+        .status(409)
+        .json({ message: "Đã có lời mời kết bạn đang chờ" });
+    }
+    throw error;
   }
+
+  await request.populate("to", "_id username fullName avatarUrl");
+
+  io.to(to).emit("friend-request-received", {
+    request: {
+      _id: request._id,
+      from: {
+        _id: req.user._id,
+        username: req.user.username,
+        fullName: req.user.fullName,
+        avatarUrl: req.user.avatarUrl ?? null,
+      },
+      message: request.message,
+      createdAt: request.createdAt,
+    },
+  });
+
+  return res
+    .status(200)
+    .json({ message: "Gửi lời mời kết bạn thành công", request });
 };
 
 export const acceptFriendRequest = async (req, res) => {
-  try {
-    const { requestId } = req.params;
-    const userId = req.user._id;
+  const { requestId } = req.params;
+  const userId = req.user._id;
 
-    if (!isValidObjectIdString(requestId)) {
-      return res.status(400).json({ message: "ID lời mời không hợp lệ" });
-    }
-
-    const request = await FriendRequest.findById(requestId);
-
-    if (!request) {
-      return res
-        .status(404)
-        .json({ message: "Không tìm thấy lời mời kết bạn" });
-    }
-
-    if (request.to.toString() !== userId.toString()) {
-      return res
-        .status(403)
-        .json({ message: "Bạn không có quyền chấp nhận lời mời này" });
-    }
-
-    const friend = await Friend.create({
-      userA: request.from,
-      userB: request.to,
-    });
-
-    await FriendRequest.findByIdAndDelete(requestId);
-
-    const from = await User.findById(request.from)
-      .select("_id fullName avatarUrl")
-      .lean();
-
-    io.to([userId.toString(), request.from.toString()]).emit("friends-updated");
-
-    return res.status(200).json({
-      message: "Chấp nhận lời mời kết bạn thành công",
-      newFriend: {
-        _id: from?._id,
-        fullName: from?.fullName,
-        avatarUrl: from?.avatarUrl,
-      },
-    });
-  } catch (error) {
-    console.log("Error when accepting friend request", error);
-    return res.status(500).json({ message: "System error" });
+  if (!isValidObjectIdString(requestId)) {
+    return res.status(400).json({ message: "ID lời mời không hợp lệ" });
   }
+
+  // Atomic claim prevents duplicate Friend creation / 500 on concurrent clicks
+  const request = await FriendRequest.findOneAndDelete({
+    _id: requestId,
+    to: userId,
+  }).lean();
+
+  if (!request) {
+    const exists = await FriendRequest.exists({ _id: requestId });
+    return res.status(exists ? 403 : 404).json({
+      message: exists
+        ? "Bạn không có quyền chấp nhận lời mời này"
+        : "Không tìm thấy lời mời kết bạn",
+    });
+  }
+
+  const [userA, userB] = toPair(request.from, request.to);
+  await Friend.updateOne(
+    { userA, userB },
+    { $setOnInsert: { userA, userB } },
+    { upsert: true },
+  );
+
+  const from = await User.findById(request.from)
+    .select("_id fullName avatarUrl")
+    .lean();
+
+  const pairIds = [userId.toString(), request.from.toString()];
+  io.to(pairIds).emit("friends-updated");
+  refreshUserPresence(pairIds);
+
+  return res.status(200).json({
+    message: "Chấp nhận lời mời kết bạn thành công",
+    newFriend: {
+      _id: from?._id,
+      fullName: from?.fullName,
+      avatarUrl: from?.avatarUrl,
+    },
+  });
 };
 
 export const declineFriendRequest = async (req, res) => {
-  try {
-    const { requestId } = req.params;
-    const userId = req.user._id;
+  const { requestId } = req.params;
+  const userId = req.user._id;
 
-    if (!isValidObjectIdString(requestId)) {
-      return res.status(400).json({ message: "ID lời mời không hợp lệ" });
-    }
-
-    const request = await FriendRequest.findById(requestId);
-
-    if (!request) {
-      return res
-        .status(404)
-        .json({ message: "Không tìm thấy lời mời kết bạn" });
-    }
-    if (request.to.toString() !== userId.toString()) {
-      return res
-        .status(403)
-        .json({ message: "Bạn không có quyền từ chối lời mời này" });
-    }
-
-    await FriendRequest.findByIdAndDelete(requestId);
-
-    return res.sendStatus(204);
-  } catch (error) {
-    console.log("Error when declining friend request", error);
-    return res.status(500).json({ message: "System error" });
+  if (!isValidObjectIdString(requestId)) {
+    return res.status(400).json({ message: "ID lời mời không hợp lệ" });
   }
+
+  const request = await FriendRequest.findOneAndDelete({
+    _id: requestId,
+    to: userId,
+  }).lean();
+
+  if (!request) {
+    const exists = await FriendRequest.exists({ _id: requestId });
+    return res.status(exists ? 403 : 404).json({
+      message: exists
+        ? "Bạn không có quyền từ chối lời mời này"
+        : "Không tìm thấy lời mời kết bạn",
+    });
+  }
+
+  io.to(request.from.toString()).emit("friend-request-declined", {
+    requestId: request._id.toString(),
+  });
+
+  return res.sendStatus(204);
 };
 
 export const getAllFriends = async (req, res) => {
-  try {
-    const userId = req.user._id;
+  const userId = req.user._id.toString();
 
-    const friendships = await Friend.find({
-      $or: [
-        {
-          userA: userId,
-        },
-        {
-          userB: userId,
-        },
-      ],
-    })
-      .populate("userA", "_id fullName avatarUrl")
-      .populate("userB", "_id fullName avatarUrl")
-      .lean();
+  const friendships = await Friend.find({
+    $or: [{ userA: userId }, { userB: userId }],
+  })
+    .populate("userA", "_id fullName avatarUrl")
+    .populate("userB", "_id fullName avatarUrl")
+    .lean();
 
-    if (!friendships.length) {
-      return res.status(200).json({ friends: [] });
-    }
-
-    const friends = friendships.map((f) =>
-      f.userA._id.toString() === userId.toString() ? f.userB : f.userA,
-    );
-
-    return res.status(200).json({ friends });
-  } catch (error) {
-    console.log("Error when get all friend", error);
-    return res.status(500).json({ message: "System error" });
+  if (!friendships.length) {
+    return res.status(200).json({ friends: [] });
   }
+
+  // Guard against deleted user accounts whose populated ref is null
+  const friends = friendships
+    .filter((f) => f.userA && f.userB)
+    .map((f) => (f.userA._id.toString() === userId ? f.userB : f.userA));
+
+  return res.status(200).json({ friends });
 };
 
 export const getFriendRequests = async (req, res) => {
-  try {
-    const userId = req.user._id;
+  const userId = req.user._id;
+  const populateFields = "_id username fullName avatarUrl";
 
-    const populateFields = "_id username fullName avatarUrl";
+  const [sentRaw, receivedRaw] = await Promise.all([
+    FriendRequest.find({ from: userId })
+      .sort({ createdAt: -1 })
+      .populate("to", populateFields)
+      .lean(),
+    FriendRequest.find({ to: userId })
+      .sort({ createdAt: -1 })
+      .populate("from", populateFields)
+      .lean(),
+  ]);
 
-    const [sent, received] = await Promise.all([
-      FriendRequest.find({ from: userId }).populate("to", populateFields),
-      FriendRequest.find({ to: userId }).populate("from", populateFields),
-    ]);
+  const sent = sentRaw.filter((r) => Boolean(r.to));
+  const received = receivedRaw.filter((r) => Boolean(r.from));
 
-    return res.status(200).json({ sent, received });
-  } catch (error) {
-    console.log("Error when get friend request", error);
-    return res.status(500).json({ message: "System error" });
-  }
+  return res.status(200).json({ sent, received });
 };
 
 export const getFriendSuggestion = async (req, res) => {
-  try {
-    const userId = req.user._id;
-    const limit = Number(req.query.limit) || 10;
+  const userId = req.user._id;
+  const userIdStr = userId.toString();
+  const limit = Math.min(Math.max(Number(req.query.limit) || 10, 1), 50);
 
-    // Lấy danh sách bạn và lời mời đang chờ
-    const [friendships, pendingRequests, currentUser] = await Promise.all([
-      Friend.find({ $or: [{ userA: userId }, { userB: userId }] }).lean(),
-      FriendRequest.find({ $or: [{ from: userId }, { to: userId }] }).lean(),
-      User.findById(userId).select("interests location").lean(),
+  const [friendships, pendingRequests, currentUser] = await Promise.all([
+    Friend.find({ $or: [{ userA: userId }, { userB: userId }] })
+      .select("userA userB")
+      .lean(),
+    FriendRequest.find({ $or: [{ from: userId }, { to: userId }] })
+      .select("from to")
+      .lean(),
+    User.findById(userId).select("interests location").lean(),
+  ]);
+
+  const myFriendIds = friendships.map((f) =>
+    f.userA.toString() === userIdStr
+      ? f.userB.toString()
+      : f.userA.toString(),
+  );
+
+  const pendingIds = pendingRequests.map((r) =>
+    r.from.toString() === userIdStr ? r.to.toString() : r.from.toString(),
+  );
+
+  const excludedIds = new Set([userIdStr, ...myFriendIds, ...pendingIds]);
+  const excludedObjectIds = Array.from(excludedIds).map(
+    (id) => new mongoose.Types.ObjectId(id),
+  );
+
+  // Aggregate top mutual-friend candidates inside MongoDB to avoid loading full FOF graph into RAM
+  const mutualMap = new Map();
+  if (myFriendIds.length > 0) {
+    const myFriendObjectIds = myFriendIds.map(
+      (id) => new mongoose.Types.ObjectId(id),
+    );
+    const mutualRows = await Friend.aggregate([
+      {
+        $match: {
+          $or: [
+            { userA: { $in: myFriendObjectIds } },
+            { userB: { $in: myFriendObjectIds } },
+          ],
+        },
+      },
+      {
+        $project: {
+          candidateId: {
+            $cond: [
+              { $in: ["$userA", myFriendObjectIds] },
+              "$userB",
+              "$userA",
+            ],
+          },
+        },
+      },
+      { $match: { candidateId: { $nin: excludedObjectIds } } },
+      { $group: { _id: "$candidateId", mutualFriendsCount: { $sum: 1 } } },
+      { $sort: { mutualFriendsCount: -1 } },
+      { $limit: 100 },
     ]);
 
-    const myFriendIds = friendships.map((f) =>
-      f.userA.toString() == userId.toString()
-        ? f.userB.toString()
-        : f.userA.toString(),
-    );
-
-    const pendingIds = pendingRequests.map((r) =>
-      r.from.toString() === userId.toString()
-        ? r.to.toString()
-        : r.from.toString(),
-    );
-
-    // Loại ID bản thân + bạn bè + đang chờ kết bạn
-    const excludedIds = new Set([
-      userId.toString(),
-      ...myFriendIds,
-      ...pendingIds,
-    ]);
-
-    // Đếm bạn chung (bậc 2)
-    const mutualMap = new Map();
-    if (myFriendIds.length > 0) {
-      const fofList = await Friend.find({
-        $or: [{ userA: { $in: myFriendIds } }, { userB: { $in: myFriendIds } }],
-      }).lean();
-
-      for (const f of fofList) {
-        const a = f.userA.toString();
-        const b = f.userB.toString();
-        const candidateId = myFriendIds.includes(a) ? b : a;
-
-        if (!excludedIds.has(candidateId)) {
-          mutualMap.set(candidateId, (mutualMap.get(candidateId) || 0) + 1);
-        }
-      }
+    for (const row of mutualRows) {
+      mutualMap.set(row._id.toString(), row.mutualFriendsCount);
     }
-
-    // Lấy ứng viên
-    const candidates = await User.find({
-      _id: { $nin: Array.from(excludedIds) },
-    })
-      .select(
-        "_id username fullName avatarUrl interests location followersCount",
-      )
-      .limit(100)
-      .lean();
-
-    // Chấm điểm: bạn chung > cùng thành phố > sở thích
-    const myCity = currentUser?.location?.city?.toLowerCase();
-    const myInterests = new Set(currentUser?.interests || []);
-
-    const scored = candidates.map((u) => {
-      const mutualFriendsCount = mutualMap.get(u._id.toString()) || 0;
-      const sameCity =
-        myCity && u.location?.city?.toLowerCase() === myCity ? 1 : 0;
-      const commonInterests = (u.interests || []).filter((i) =>
-        myInterests.has(i),
-      ).length;
-
-      const score =
-        mutualFriendsCount * 10 + sameCity * 3 + commonInterests * 2;
-
-      return {
-        _id: u._id,
-        username: u.username,
-        fullName: u.fullName,
-        avatarUrl: u.avatarUrl,
-        mutualFriendsCount,
-        score,
-      };
-    });
-
-    scored.sort((a, b) => b.score - a.score);
-    return res.status(200).json({ suggestions: scored.slice(0, limit) });
-  } catch (error) {
-    console.error("Lỗi khi đề xuất bạn bè:", error);
-    return res.status(500).json({ message: "Lỗi hệ thống" });
   }
+
+  const candidateFields =
+    "_id username fullName avatarUrl interests location followersCount";
+  const mutualCandidateIds = Array.from(mutualMap.keys()).map(
+    (id) => new mongoose.Types.ObjectId(id),
+  );
+
+  const mutualUsers =
+    mutualCandidateIds.length > 0
+      ? await User.find({ _id: { $in: mutualCandidateIds } })
+          .select(candidateFields)
+          .lean()
+      : [];
+
+  const targetPoolSize = Math.max(limit * 2, 30);
+  let fallbackUsers = [];
+  if (mutualUsers.length < targetPoolSize) {
+    fallbackUsers = await User.find({
+      _id: { $nin: [...excludedObjectIds, ...mutualCandidateIds] },
+    })
+      .select(candidateFields)
+      .limit(targetPoolSize - mutualUsers.length)
+      .lean();
+  }
+
+  const candidates = [...mutualUsers, ...fallbackUsers];
+
+  const myCity = currentUser?.location?.city?.toLowerCase();
+  const myInterests = new Set(currentUser?.interests || []);
+
+  const scored = candidates.map((u) => {
+    const mutualFriendsCount = mutualMap.get(u._id.toString()) || 0;
+    const sameCity =
+      myCity && u.location?.city?.toLowerCase() === myCity ? 1 : 0;
+    const commonInterests = (u.interests || []).filter((i) =>
+      myInterests.has(i),
+    ).length;
+
+    const score =
+      mutualFriendsCount * 10 + sameCity * 3 + commonInterests * 2;
+
+    return {
+      _id: u._id,
+      username: u.username,
+      fullName: u.fullName,
+      avatarUrl: u.avatarUrl,
+      mutualFriendsCount,
+      score,
+    };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+  return res.status(200).json({ suggestions: scored.slice(0, limit) });
 };
 
 export const unfriend = async (req, res) => {
-  try {
-    const userId = req.user._id.toString();
-    const { friendId } = req.params;
+  const userId = req.user._id.toString();
+  const { friendId } = req.params;
 
-    if (!isValidObjectIdString(friendId)) {
-      return res.status(400).json({ message: "ID bạn bè không hợp lệ" });
-    }
-
-    const [userA, userB] =
-      userId < friendId ? [userId, friendId] : [friendId, userId];
-    const deleted = await Friend.findOneAndDelete({ userA, userB });
-    if (!deleted) {
-      return res.status(404).json({ message: "Hai người không phải bạn bè" });
-    }
-    io.to([userId, friendId]).emit("friends-updated");
-    return res.status(200).json({ message: "Đã hủy kết bạn" });
-  } catch (error) {
-    console.error("Lỗi khi hủy kết bạn:", error);
-    return res.status(500).json({ message: "Lỗi hệ thống" });
+  if (!isValidObjectIdString(friendId)) {
+    return res.status(400).json({ message: "ID bạn bè không hợp lệ" });
   }
+
+  const [userA, userB] = toPair(userId, friendId);
+  const deleted = await Friend.findOneAndDelete({ userA, userB });
+  if (!deleted) {
+    return res.status(404).json({ message: "Hai người không phải bạn bè" });
+  }
+
+  const pairIds = [userId, friendId];
+  io.to(pairIds).emit("friends-updated");
+  refreshUserPresence(pairIds);
+
+  return res.status(200).json({ message: "Đã hủy kết bạn" });
 };

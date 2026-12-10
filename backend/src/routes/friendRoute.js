@@ -8,10 +8,12 @@ import {
   getFriendSuggestion,
   unfriend,
 } from "../controllers/friendController.js";
+import { createRateLimit } from "../middlewares/rateLimit.js";
 
 const router = express.Router();
+const friendRequestRateLimit = createRateLimit(30, 15 * 60 * 1000);
 
-router.post("/requests", sendFriendRequest);
+router.post("/requests", friendRequestRateLimit, sendFriendRequest);
 router.post("/requests/:requestId/accept", acceptFriendRequest);
 router.post("/requests/:requestId/decline", declineFriendRequest);
 
