@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { Navigate, Outlet } from "react-router";
 
 const ProtectedRoute = () => {
-  const { accessToken, loading } = useAuthStore();
+  const accessToken = useAuthStore((s) => s.accessToken);
+  const loading = useAuthStore((s) => s.loading);
   const [starting, setStarting] = useState(true);
 
   useEffect(() => {
@@ -24,8 +25,20 @@ const ProtectedRoute = () => {
 
   if (starting || loading) {
     return (
-      <div className="flex h-screen items-center justify-center">
-        Loading...
+      <div
+        aria-busy="true"
+        className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-background"
+      >
+        <div className="flex size-14 items-center justify-center rounded-2xl border border-border bg-card p-2.5 shadow-sm animate-pulse">
+          <img
+            src="/logo.png"
+            alt="UITSocial"
+            className="size-full object-contain"
+          />
+        </div>
+        <p className="text-sm font-medium text-muted-foreground">
+          Đang khôi phục phiên đăng nhập...
+        </p>
       </div>
     );
   }
@@ -34,7 +47,7 @@ const ProtectedRoute = () => {
     return <Navigate to="/signin" replace />;
   }
 
-  return <Outlet></Outlet>;
+  return <Outlet />;
 };
 
 export default ProtectedRoute;

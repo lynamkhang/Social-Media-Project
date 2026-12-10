@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
+import { Eye, EyeOff } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Card, CardContent } from "@/components/ui/card";
 import { Label } from "../ui/label";
@@ -14,7 +15,10 @@ export function SignupForm({
   const signUp = useAuthStore((s) => s.signUp);
   const navigate = useNavigate();
   const [submitting, setSubmitting] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [confirmError, setConfirmError] = useState("");
+  const [formError, setFormError] = useState("");
+  const errorRef = useRef<HTMLDivElement>(null);
 
   const onSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -25,121 +29,230 @@ export function SignupForm({
     const password = String(form.get("password") ?? "");
     const confirmPassword = String(form.get("confirmPassword") ?? "");
 
-    if (password !== confirmPassword) {
-      setConfirmError("Mật khẩu không khớp");
+    if (!fullname || username.length < 3 || !email || password.length < 6) {
+      setFormError(
+        "Vui lòng điền đầy đủ thông tin (tên đăng nhập >= 3 ký tự, mật khẩu >= 6 ký tự).",
+      );
+      requestAnimationFrame(() => errorRef.current?.focus());
       return;
     }
+
+    if (password !== confirmPassword) {
+      setConfirmError("Mật khẩu xác nhận không khớp.");
+      return;
+    }
+
     setConfirmError("");
+    setFormError("");
     setSubmitting(true);
 
     try {
       await signUp(username, password, email, fullname);
       navigate("/signin");
     } catch {
-      // Error toast is already handled in useAuthStore.signUp
+      setFormError("Đăng ký không thành công. Email hoặc tên đăng nhập có thể đã tồn tại.");
+      requestAnimationFrame(() => errorRef.current?.focus());
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className={cn("flex flex-col gap-6", className)} {...props}>
-      <Card className="overflow-hidden p-0 border-border">
+    <div className={cn("flex flex-col gap-5", className)} {...props}>
+      <Card className="overflow-hidden border-border shadow-[var(--shadow-popover)]">
         <CardContent className="grid p-0 md:grid-cols-2">
-          <form className="p-6 md:p-8" onSubmit={onSubmit}>
-            <div className="flex flex-col gap-6">
-              <Link to="/" className="mx-auto block w-20 h-19 text-center">
-                <img src="logo.png" alt="Logo" />
-              </Link>
-              <h1 className="text-2xl font-bold text-center">
-                Tạo tài khoản UITSocial
-              </h1>
-              <p className="text-muted-foreground text-balance text-center">
-                Chào mừng bạn đến với UITSocial!
-              </p>
-
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="fullname" className="text-sm block">
-                  Họ và tên
-                </Label>
-                <Input type="text" id="fullname" name="fullname" required />
+          <form className="p-6 sm:p-8 lg:p-10" onSubmit={onSubmit} noValidate>
+            <div className="flex flex-col gap-4">
+              <div className="flex flex-col items-center text-center">
+                <Link
+                  to="/"
+                  className="mb-3 flex size-14 items-center justify-center rounded-2xl border border-border bg-card p-2 shadow-2xs"
+                >
+                  <img
+                    src="/logo.png"
+                    alt="UITSocial Logo"
+                    className="size-full object-contain"
+                  />
+                </Link>
+                <h1 className="text-2xl font-bold tracking-tight text-foreground">
+                  Tạo tài khoản mới
+                </h1>
+                <p className="mt-1 text-sm text-muted-foreground text-balance">
+                  Tham gia cộng đồng UITSocial chỉ trong vài bước
+                </p>
               </div>
 
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="username" className="text-sm block">
-                  Tên đăng nhập
+              {formError ? (
+                <div
+                  ref={errorRef}
+                  role="alert"
+                  tabIndex={-1}
+                  className="rounded-lg border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive outline-none"
+                >
+                  {formError}
+                </div>
+              ) : null}
+
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="fullname" className="text-sm font-medium">
+                  Họ và tên
                 </Label>
                 <Input
                   type="text"
-                  id="username"
-                  name="username"
-                  minLength={3}
+                  id="fullname"
+                  name="fullname"
+                  autoComplete="name"
+                  placeholder="Nguyễn Văn A"
                   required
+                  className="h-10"
                 />
               </div>
 
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="email" className="text-sm block">
-                  Email
-                </Label>
-                <Input type="email" id="email" name="email" required />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div className="space-y-2">
-                  <Label htmlFor="password" className="text-sm block">
-                    Mật khẩu
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="username" className="text-sm font-medium">
+                    Tên đăng nhập
                   </Label>
                   <Input
-                    type="password"
-                    id="password"
-                    name="password"
-                    minLength={6}
+                    type="text"
+                    id="username"
+                    name="username"
+                    autoComplete="username"
+                    placeholder="nguyenvana"
+                    minLength={3}
                     required
+                    className="h-10"
                   />
                 </div>
-                <div className="space-y-2">
-                  <Label htmlFor="confirm-password" className="text-sm block">
+
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="email" className="text-sm font-medium">
+                    Email
+                  </Label>
+                  <Input
+                    type="email"
+                    id="email"
+                    name="email"
+                    autoComplete="email"
+                    placeholder="ban@uit.edu.vn"
+                    required
+                    className="h-10"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="password" className="text-sm font-medium">
+                    Mật khẩu
+                  </Label>
+                  <div className="relative">
+                    <Input
+                      type={showPassword ? "text" : "password"}
+                      id="password"
+                      name="password"
+                      autoComplete="new-password"
+                      placeholder="Tối thiểu 6 ký tự"
+                      minLength={6}
+                      required
+                      className="h-10 pr-10"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                      aria-pressed={showPassword}
+                      className="absolute right-2 top-1/2 flex size-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring outline-none"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="size-4" aria-hidden="true" />
+                      ) : (
+                        <Eye className="size-4" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <Label
+                    htmlFor="confirm-password"
+                    className="text-sm font-medium"
+                  >
                     Xác nhận mật khẩu
                   </Label>
                   <Input
-                    type="password"
+                    type={showPassword ? "text" : "password"}
                     id="confirm-password"
                     name="confirmPassword"
+                    autoComplete="new-password"
+                    placeholder="Nhập lại mật khẩu"
                     minLength={6}
                     required
+                    aria-invalid={Boolean(confirmError)}
+                    aria-describedby={confirmError ? "confirm-error" : undefined}
+                    className="h-10"
                     onChange={() => confirmError && setConfirmError("")}
                   />
-                  {confirmError && (
-                    <p className="text-sm text-destructive">{confirmError}</p>
-                  )}
+                  {confirmError ? (
+                    <p
+                      id="confirm-error"
+                      role="alert"
+                      className="text-xs font-medium text-destructive"
+                    >
+                      {confirmError}
+                    </p>
+                  ) : null}
                 </div>
               </div>
 
-              <Button type="submit" className="w-full" disabled={submitting}>
-                Tạo tài khoản
+              <Button
+                type="submit"
+                size="lg"
+                className="mt-2 w-full"
+                loading={submitting}
+              >
+                {submitting ? "Đang tạo tài khoản..." : "Tạo tài khoản"}
               </Button>
-            </div>
-            <div className="text-sm text-center mt-4">
-              Đã có tài khoản?{" "}
-              <Link to="/signin" className="underline underline-offset-4">
-                Đăng nhập
-              </Link>
+
+              <p className="text-center text-sm text-muted-foreground">
+                Đã có tài khoản?{" "}
+                <Link
+                  to="/signin"
+                  className="font-semibold text-primary underline-offset-4 hover:underline"
+                >
+                  Đăng nhập
+                </Link>
+              </p>
             </div>
           </form>
-          <div className="bg-muted relative hidden md:block">
+
+          <div className="relative hidden md:flex flex-col justify-end overflow-hidden bg-slate-900 p-8 text-white">
             <img
-              src="uit.jpg"
-              alt="Image"
-              className="absolute inset-0 h-full w-full object-cover dark:brightness-[0.2] dark:grayscale"
+              src="/uit.jpg"
+              alt="Khuôn viên Trường Đại học Công nghệ Thông tin"
+              className="absolute inset-0 h-full w-full object-cover"
             />
+            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/45 to-slate-950/15" />
+            <div className="relative z-10 space-y-2">
+              <span className="inline-flex items-center rounded-full bg-white/15 px-3 py-1 text-xs font-medium backdrop-blur-sm">
+                Bắt đầu miễn phí
+              </span>
+              <h2 className="text-2xl font-bold leading-snug">
+                Xây dựng hồ sơ và kết nối cùng bạn bè ngay hôm nay.
+              </h2>
+              <p className="text-sm text-slate-200/90">
+                Đăng bài viết đa phương tiện, tạo nhóm trò chuyện và giữ liên lạc
+                mọi lúc trên mọi thiết bị.
+              </p>
+            </div>
           </div>
         </CardContent>
       </Card>
-      <div className="text-xs text-balance px-6 text-center *:[a]:hover:text-primary text-muted-foreground *:[a]:underline *:[a]:underline-offset-4">
-        By clicking continue, you agree to our <a href="#">Terms of Service</a>{" "}
-        and <a href="#">Privacy Policy</a>.
-      </div>
+
+      <p className="px-6 text-center text-xs text-muted-foreground text-balance">
+        Bằng việc đăng ký, bạn đồng ý tuân thủ quy tắc cộng đồng và chính sách
+        bảo mật của UITSocial.
+      </p>
     </div>
   );
 }
