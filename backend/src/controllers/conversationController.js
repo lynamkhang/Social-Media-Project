@@ -2,8 +2,13 @@ import mongoose from "mongoose";
 import Conversation from "../models/Conversation.js";
 import Message from "../models/Message.js";
 import User from "../models/User.js";
-import { io } from "../socket/index.js";
+import { io, refreshUserPresence } from "../socket/index.js";
 import { findOrCreateDirectConversation } from "../utils/messageHelper.js";
+import { isValidObjectIdString } from "../utils/friendHelper.js";
+import { buildCursor, parseCursorFilter } from "../utils/pagination.js";
+import { MAX_GROUP_MEMBERS } from "../middlewares/friendMiddleware.js";
+
+const MAX_GROUP_NAME_LENGTH = 100;
 
 const CONVO_POPULATE = [
   { path: "participants.userId", select: "username fullName avatarUrl" },
@@ -12,18 +17,28 @@ const CONVO_POPULATE = [
 ];
 
 const formatConversation = (convo) => {
-  const obj = convo.toObject({ flattenMaps: true });
-  const participants = (convo.participants || []).map((p) => ({
-    _id: p.userId?._id,
-    username: p.userId?.username,
-    fullName: p.userId?.fullName,
-    avatarUrl: p.userId?.avatarUrl ?? null,
-    joinedAt: p.joinedAt,
-  }));
+  const obj =
+    typeof convo.toObject === "function"
+      ? convo.toObject({ flattenMaps: true })
+      : convo;
+
+  const participants = (obj.participants || []).map((p) => {
+    const populated = p.userId && typeof p.userId === "object" && "_id" in p.userId;
+    return {
+      _id: populated ? p.userId._id : p.userId,
+      username: populated ? p.userId.username : "deleted",
+      fullName: populated ? p.userId.fullName : "Người dùng đã xóa",
+      avatarUrl: populated ? (p.userId.avatarUrl ?? null) : null,
+      joinedAt: p.joinedAt,
+    };
+  });
+
+  const seenBy = (obj.seenBy || []).filter(Boolean);
 
   return {
     ...obj,
     unreadCounts: obj.unreadCounts || {},
+    seenBy,
     participants,
   };
 };
@@ -42,26 +57,34 @@ const populateFormatAndEmit = async (conversation) => {
   return { formatted, participantIds };
 };
 
-const saveWithSystemMessage = async (conversation, senderId, content) => {
+const saveWithSystemMessage = async (conversationId, senderId, content) => {
   const systemMessage = await Message.create({
-    conversationId: conversation._id,
+    conversationId,
     senderId,
     content,
     messageType: "system",
   });
 
-  conversation.lastMessageAt = systemMessage.createdAt;
-  conversation.lastMessage = {
-    _id: systemMessage._id,
-    content: systemMessage.content,
-    senderId,
-    messageType: "system",
-    createdAt: systemMessage.createdAt,
-  };
+  const updated = await Conversation.findByIdAndUpdate(
+    conversationId,
+    {
+      $set: {
+        lastMessageAt: systemMessage.createdAt,
+        lastMessage: {
+          _id: systemMessage._id,
+          content: systemMessage.content,
+          senderId,
+          messageType: "system",
+          createdAt: systemMessage.createdAt,
+        },
+      },
+    },
+    { new: true },
+  ).populate(CONVO_POPULATE);
 
-  await conversation.save();
-  await conversation.populate(CONVO_POPULATE);
-  const formatted = formatConversation(conversation);
+  if (!updated) return null;
+
+  const formatted = formatConversation(updated);
   const participantIds = formatted.participants
     .map((p) => p._id?.toString())
     .filter(Boolean);
@@ -77,355 +100,440 @@ const saveWithSystemMessage = async (conversation, senderId, content) => {
 };
 
 export const createConversation = async (req, res) => {
-  try {
-    const { type, name, memberIds } = req.body;
-    const userId = req.user._id;
+  const { type, name, memberIds } = req.body ?? {};
+  const userId = req.user._id;
 
-    if (
-      !type ||
-      (type === "group" && (typeof name !== "string" || !name.trim())) ||
-      !memberIds ||
-      !Array.isArray(memberIds) ||
-      memberIds.length === 0
-    ) {
-      return res
-        .status(400)
-        .json({ message: "Tên nhóm và danh sách thành viên là bắt buộc" });
-    }
-
-    if (type !== "direct" && type !== "group") {
-      return res
-        .status(400)
-        .json({ message: "Conversation type không hợp lệ" });
-    }
-
-    // checkFriendship has already validated every id; remove duplicates here
-    const uniqueMemberIds = [...new Set(memberIds.map(String))];
-
-    if (type === "direct" && uniqueMemberIds.length !== 1) {
-      return res.status(400).json({
-        message: "Cuộc trò chuyện trực tiếp phải có đúng 1 người nhận",
-      });
-    }
-
-    let conversation;
-
-    if (type === "direct") {
-      conversation = await findOrCreateDirectConversation(
-        userId,
-        uniqueMemberIds[0],
-      );
-    }
-
-    if (type === "group") {
-      conversation = new Conversation({
-        type: "group",
-        participants: [
-          { userId },
-          ...uniqueMemberIds.map((id) => ({ userId: id })),
-        ],
-        group: { name: name.trim(), createdBy: userId },
-        lastMessageAt: new Date(),
-      });
-
-      await conversation.save();
-    }
-
-    if (!conversation) {
-      return res
-        .status(400)
-        .json({ message: "Conversation type không hợp lệ" });
-    }
-
-    const { formatted } = await populateFormatAndEmit(conversation);
-
-    return res.status(201).json({ conversation: formatted });
-  } catch (error) {
-    console.error("Lỗi khi tạo conversation", error);
-    return res.status(500).json({ message: "Lỗi hệ thống" });
+  if (
+    !type ||
+    (type === "group" && (typeof name !== "string" || !name.trim())) ||
+    !Array.isArray(memberIds) ||
+    memberIds.length === 0
+  ) {
+    return res
+      .status(400)
+      .json({ message: "Tên nhóm và danh sách thành viên là bắt buộc" });
   }
+
+  if (type !== "direct" && type !== "group") {
+    return res
+      .status(400)
+      .json({ message: "Conversation type không hợp lệ" });
+  }
+
+  const uniqueMemberIds = [...new Set(memberIds.map(String))];
+
+  if (type === "direct" && uniqueMemberIds.length !== 1) {
+    return res.status(400).json({
+      message: "Cuộc trò chuyện trực tiếp phải có đúng 1 người nhận",
+    });
+  }
+
+  if (type === "group") {
+    if (name.trim().length > MAX_GROUP_NAME_LENGTH) {
+      return res.status(400).json({
+        message: `Tên nhóm không được vượt quá ${MAX_GROUP_NAME_LENGTH} ký tự`,
+      });
+    }
+    if (uniqueMemberIds.length + 1 > MAX_GROUP_MEMBERS) {
+      return res.status(400).json({
+        message: `Nhóm tối đa ${MAX_GROUP_MEMBERS} thành viên`,
+      });
+    }
+  }
+
+  const conversation =
+    type === "direct"
+      ? await findOrCreateDirectConversation(userId, uniqueMemberIds[0])
+      : await Conversation.create({
+          type: "group",
+          participants: [
+            { userId },
+            ...uniqueMemberIds.map((id) => ({ userId: id })),
+          ],
+          group: { name: name.trim(), createdBy: userId },
+          lastMessageAt: new Date(),
+        });
+
+  const { formatted, participantIds } = await populateFormatAndEmit(conversation);
+  refreshUserPresence(participantIds);
+
+  return res.status(201).json({ conversation: formatted });
 };
 
 export const getConversation = async (req, res) => {
-  try {
-    const userId = req.user._id;
-    const conversations = await Conversation.find({
-      "participants.userId": userId,
-    })
-      .sort({ lastMessageAt: -1, updatedAt: -1 })
-      .populate(CONVO_POPULATE);
+  const userId = req.user._id;
+  const conversations = await Conversation.find({
+    "participants.userId": userId,
+  })
+    .sort({ lastMessageAt: -1, updatedAt: -1 })
+    .populate(CONVO_POPULATE);
 
-    const formatted = conversations.map(formatConversation);
-
-    return res.status(200).json({ conversations: formatted });
-  } catch (error) {
-    console.error("Lỗi khi lấy conversations", error);
-    return res.status(500).json({ message: "Lỗi hệ thống" });
-  }
+  const formatted = conversations.map(formatConversation);
+  return res.status(200).json({ conversations: formatted });
 };
 
 export const getMessages = async (req, res) => {
-  try {
-    const { conversationId } = req.params;
-    const { limit = 50, cursor } = req.query;
-    const userId = req.user._id;
+  const { conversationId } = req.params;
+  const { limit = 50, cursor } = req.query;
+  const userId = req.user._id;
 
-    if (!mongoose.Types.ObjectId.isValid(conversationId)) {
-      return res
-        .status(400)
-        .json({ message: "ID cuộc trò chuyện không hợp lệ" });
-    }
-
-    const conversation =
-      await Conversation.findById(conversationId).select("participants");
-
-    if (!conversation) {
-      return res
-        .status(404)
-        .json({ message: "Không tìm thấy cuộc trò chuyện" });
-    }
-
-    const isMember = conversation.participants.some(
-      (p) => p.userId.toString() === userId.toString(),
-    );
-
-    if (!isMember) {
-      return res.status(403).json({
-        message: "Bạn không có quyền xem tin nhắn của cuộc trò chuyện này",
-      });
-    }
-
-    const parsedLimit = Math.min(Math.max(Number(limit) || 50, 1), 100);
-    const query = { conversationId };
-
-    if (cursor) {
-      const cursorDate = new Date(cursor);
-      if (Number.isNaN(cursorDate.getTime())) {
-        return res.status(400).json({ message: "Cursor không hợp lệ" });
-      }
-      query.createdAt = { $lt: cursorDate };
-    }
-
-    let messages = await Message.find(query)
-      .sort({ createdAt: -1 })
-      .limit(parsedLimit + 1);
-
-    let nextCursor = null;
-
-    if (messages.length > parsedLimit) {
-      const nextMessage = messages[messages.length - 1];
-      nextCursor = nextMessage.createdAt.toISOString();
-      messages.pop();
-    }
-
-    messages = messages.reverse();
-
-    return res.status(200).json({
-      messages,
-      nextCursor,
-    });
-  } catch (error) {
-    console.error("Lỗi xảy ra khi lấy messages", error);
-    return res.status(500).json({ message: "Lỗi hệ thống" });
+  if (!isValidObjectIdString(conversationId)) {
+    return res
+      .status(400)
+      .json({ message: "ID cuộc trò chuyện không hợp lệ" });
   }
+
+  const conversation = await Conversation.findById(conversationId)
+    .select("participants.userId")
+    .lean();
+
+  if (!conversation) {
+    return res
+      .status(404)
+      .json({ message: "Không tìm thấy cuộc trò chuyện" });
+  }
+
+  const isMember = conversation.participants.some(
+    (p) => p.userId.toString() === userId.toString(),
+  );
+
+  if (!isMember) {
+    return res.status(403).json({
+      message: "Bạn không có quyền xem tin nhắn của cuộc trò chuyện này",
+    });
+  }
+
+  const parsedLimit = Math.min(Math.max(Number(limit) || 50, 1), 100);
+  const query = { conversationId };
+
+  if (cursor) {
+    const cursorFilter = parseCursorFilter(cursor);
+    if (!cursorFilter) {
+      return res.status(400).json({ message: "Cursor không hợp lệ" });
+    }
+    Object.assign(query, cursorFilter);
+  }
+
+  let messages = await Message.find(query)
+    .sort({ createdAt: -1, _id: -1 })
+    .limit(parsedLimit + 1)
+    .lean();
+
+  let nextCursor = null;
+  if (messages.length > parsedLimit) {
+    messages.pop();
+    nextCursor = buildCursor(messages[messages.length - 1]);
+  }
+
+  messages = messages.reverse();
+
+  return res.status(200).json({
+    messages,
+    nextCursor,
+  });
 };
 
 export const markAsRead = async (req, res) => {
-  try {
-    const { conversationId } = req.params;
-    const userId = req.user._id;
+  const { conversationId } = req.params;
+  const userId = req.user._id;
+  const userIdStr = userId.toString();
 
-    if (!mongoose.Types.ObjectId.isValid(conversationId)) {
-      return res
-        .status(400)
-        .json({ message: "ID cuộc trò chuyện không hợp lệ" });
-    }
+  if (!isValidObjectIdString(conversationId)) {
+    return res
+      .status(400)
+      .json({ message: "ID cuộc trò chuyện không hợp lệ" });
+  }
 
-    const updated = await Conversation.findOneAndUpdate(
-      { _id: conversationId, "participants.userId": userId },
-      {
-        $set: { [`unreadCounts.${userId.toString()}`]: 0 },
-        $addToSet: { seenBy: userId },
-      },
-      { new: true },
-    )
-      .select("_id participants unreadCounts seenBy")
-      .populate("seenBy", "username fullName avatarUrl")
-      .lean();
+  // Only mutate & emit socket event when unread count > 0 or user is not yet in seenBy
+  const modified = await Conversation.findOneAndUpdate(
+    {
+      _id: conversationId,
+      "participants.userId": userId,
+      $or: [
+        { seenBy: { $ne: userId } },
+        { [`unreadCounts.${userIdStr}`]: { $gt: 0 } },
+      ],
+    },
+    {
+      $set: { [`unreadCounts.${userIdStr}`]: 0 },
+      $addToSet: { seenBy: userId },
+    },
+    { new: true },
+  )
+    .select("_id participants unreadCounts seenBy")
+    .populate("seenBy", "username fullName avatarUrl")
+    .lean();
 
-    if (!updated) {
-      return res.status(404).json({
-        message: "Không tìm thấy cuộc trò chuyện hoặc bạn không có quyền",
-      });
-    }
-
-    const participantIds = (updated.participants || []).map((p) =>
+  if (modified) {
+    const seenBy = (modified.seenBy ?? []).filter(Boolean);
+    const participantIds = (modified.participants || []).map((p) =>
       p.userId.toString(),
     );
     if (participantIds.length > 0) {
       io.to(participantIds).emit("read-message", {
-        conversationId: updated._id.toString(),
-        seenBy: updated.seenBy ?? [],
-        unreadCounts: updated.unreadCounts ?? {},
+        conversationId: modified._id.toString(),
+        seenBy,
+        unreadCounts: modified.unreadCounts ?? {},
       });
     }
 
     return res.status(200).json({
       conversation: {
-        _id: updated._id,
-        unreadCounts: updated.unreadCounts ?? {},
-        seenBy: updated.seenBy ?? [],
+        _id: modified._id,
+        unreadCounts: modified.unreadCounts ?? {},
+        seenBy,
       },
     });
-  } catch (error) {
-    console.error("Lỗi khi đánh dấu đã đọc", error);
-    return res.status(500).json({ message: "Lỗi hệ thống" });
   }
+
+  // Already marked as read (or conversation missing / unauthorized)
+  const existing = await Conversation.findOne({
+    _id: conversationId,
+    "participants.userId": userId,
+  })
+    .select("_id unreadCounts seenBy")
+    .populate("seenBy", "username fullName avatarUrl")
+    .lean();
+
+  if (!existing) {
+    return res.status(404).json({
+      message: "Không tìm thấy cuộc trò chuyện hoặc bạn không có quyền",
+    });
+  }
+
+  return res.status(200).json({
+    conversation: {
+      _id: existing._id,
+      unreadCounts: existing.unreadCounts ?? {},
+      seenBy: (existing.seenBy ?? []).filter(Boolean),
+    },
+  });
 };
 
 export const addGroupMembers = async (req, res) => {
-  try {
-    const { conversationId } = req.params;
-    const { memberIds } = req.body;
-    const userId = req.user._id;
+  const { conversationId } = req.params;
+  const { memberIds } = req.body ?? {};
+  const userId = req.user._id;
 
-    if (!mongoose.Types.ObjectId.isValid(conversationId)) {
-      return res
-        .status(400)
-        .json({ message: "ID cuộc trò chuyện không hợp lệ" });
-    }
-
-    const conversation = await Conversation.findById(conversationId);
-
-    if (!conversation || conversation.type !== "group") {
-      return res
-        .status(404)
-        .json({ message: "Không tìm thấy nhóm trò chuyện" });
-    }
-
-    const existingIds = new Set(
-      conversation.participants.map((p) => p.userId.toString()),
-    );
-
-    if (!existingIds.has(userId.toString())) {
-      return res.status(403).json({
-        message: "Bạn không có quyền thêm thành viên vào nhóm này",
-      });
-    }
-
-    const newIds = [...new Set(memberIds.map(String))].filter(
-      (id) => !existingIds.has(id),
-    );
-
-    if (newIds.length === 0) {
-      return res
-        .status(400)
-        .json({ message: "Các thành viên đã có trong nhóm" });
-    }
-
-    newIds.forEach((id) => conversation.participants.push({ userId: id }));
-
-    const addedUsers = await User.find({ _id: { $in: newIds } })
-      .select("fullName")
-      .lean();
-    const addedNames =
-      addedUsers.map((u) => u.fullName).join(", ") || "thành viên mới";
-    const formatted = await saveWithSystemMessage(
-      conversation,
-      userId,
-      `${req.user.fullName} đã thêm ${addedNames} vào nhóm`,
-    );
-
-    return res.status(200).json({ conversation: formatted });
-  } catch (error) {
-    console.error("Lỗi khi thêm thành viên nhóm", error);
-    return res.status(500).json({ message: "Lỗi hệ thống" });
+  if (!isValidObjectIdString(conversationId)) {
+    return res
+      .status(400)
+      .json({ message: "ID cuộc trò chuyện không hợp lệ" });
   }
+
+  if (!Array.isArray(memberIds) || memberIds.length === 0) {
+    return res
+      .status(400)
+      .json({ message: "Danh sách thành viên là bắt buộc" });
+  }
+
+  const conversation = await Conversation.findById(conversationId)
+    .select("type participants.userId")
+    .lean();
+
+  if (!conversation || conversation.type !== "group") {
+    return res
+      .status(404)
+      .json({ message: "Không tìm thấy nhóm trò chuyện" });
+  }
+
+  const existingIds = new Set(
+    conversation.participants.map((p) => p.userId.toString()),
+  );
+
+  if (!existingIds.has(userId.toString())) {
+    return res.status(403).json({
+      message: "Bạn không có quyền thêm thành viên vào nhóm này",
+    });
+  }
+
+  const newIds = [...new Set(memberIds.map(String))].filter(
+    (id) => !existingIds.has(id),
+  );
+
+  if (newIds.length === 0) {
+    return res
+      .status(400)
+      .json({ message: "Các thành viên đã có trong nhóm" });
+  }
+
+  if (existingIds.size + newIds.length > MAX_GROUP_MEMBERS) {
+    return res.status(400).json({
+      message: `Nhóm tối đa ${MAX_GROUP_MEMBERS} thành viên`,
+    });
+  }
+
+  const now = new Date();
+  const newParticipants = newIds.map((id) => ({
+    userId: new mongoose.Types.ObjectId(id),
+    joinedAt: now,
+  }));
+
+  // Atomic pipeline update prevents lost updates and duplicates under concurrent adds
+  const updated = await Conversation.findOneAndUpdate(
+    {
+      _id: conversationId,
+      type: "group",
+      "participants.userId": userId,
+    },
+    [
+      {
+        $set: {
+          participants: {
+            $concatArrays: [
+              "$participants",
+              {
+                $filter: {
+                  input: newParticipants,
+                  as: "np",
+                  cond: {
+                    $not: { $in: ["$$np.userId", "$participants.userId"] },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+    ],
+    { new: true },
+  ).lean();
+
+  if (!updated) {
+    return res
+      .status(404)
+      .json({ message: "Không tìm thấy nhóm trò chuyện" });
+  }
+
+  const addedUsers = await User.find({ _id: { $in: newIds } })
+    .select("fullName")
+    .lean();
+  const addedNames =
+    addedUsers.map((u) => u.fullName).join(", ") || "thành viên mới";
+
+  const formatted = await saveWithSystemMessage(
+    conversationId,
+    userId,
+    `${req.user.fullName} đã thêm ${addedNames} vào nhóm`,
+  );
+
+  refreshUserPresence(
+    (updated.participants || []).map((p) => p.userId.toString()),
+  );
+
+  return res.status(200).json({ conversation: formatted });
 };
 
 export const removeGroupMember = async (req, res) => {
-  try {
-    const { conversationId, memberId } = req.params;
-    const userId = req.user._id.toString();
+  const { conversationId, memberId } = req.params;
+  const userId = req.user._id.toString();
 
-    if (
-      !mongoose.Types.ObjectId.isValid(conversationId) ||
-      !mongoose.Types.ObjectId.isValid(memberId)
-    ) {
-      return res.status(400).json({ message: "ID không hợp lệ" });
-    }
-
-    const conversation = await Conversation.findById(conversationId);
-
-    if (!conversation || conversation.type !== "group") {
-      return res
-        .status(404)
-        .json({ message: "Không tìm thấy nhóm trò chuyện" });
-    }
-
-    const isMember = conversation.participants.some(
-      (p) => p.userId.toString() === userId,
-    );
-    const isTargetInGroup = conversation.participants.some(
-      (p) => p.userId.toString() === memberId,
-    );
-
-    if (!isMember) {
-      return res
-        .status(403)
-        .json({ message: "Bạn không thuộc nhóm trò chuyện này" });
-    }
-
-    if (!isTargetInGroup) {
-      return res
-        .status(404)
-        .json({ message: "Thành viên không thuộc nhóm này" });
-    }
-
-    const isCreator = conversation.group?.createdBy?.toString() === userId;
-    const isSelf = memberId === userId;
-
-    if (!isCreator && !isSelf) {
-      return res
-        .status(403)
-        .json({ message: "Chỉ trưởng nhóm mới có quyền xóa thành viên khác" });
-    }
-
-    conversation.participants = conversation.participants.filter(
-      (p) => p.userId.toString() !== memberId,
-    );
-    conversation.seenBy = conversation.seenBy.filter(
-      (id) => id.toString() !== memberId,
-    );
-    conversation.unreadCounts?.delete(memberId);
-
-    if (conversation.participants.length === 0) {
-      await Promise.all([
-        Conversation.findByIdAndDelete(conversationId),
-        Message.deleteMany({ conversationId }),
-      ]);
-      io.to(memberId).emit("conversation-removed", { conversationId });
-      return res.status(200).json({ conversation: null });
-    }
-
-    if (conversation.group?.createdBy?.toString() === memberId) {
-      conversation.group.createdBy = conversation.participants[0].userId;
-    }
-
-    const removedUser = await User.findById(memberId).select("fullName").lean();
-    const removedName = removedUser?.fullName || "Thành viên";
-    const formatted = await saveWithSystemMessage(
-      conversation,
-      memberId,
-      isSelf
-        ? `${removedName} đã rời khỏi nhóm`
-        : `${removedName} đã bị xóa khỏi nhóm`,
-    );
-    io.to(memberId).emit("conversation-removed", { conversationId });
-
-    return res.status(200).json({ conversation: formatted });
-  } catch (error) {
-    console.error("Lỗi khi xóa thành viên nhóm", error);
-    return res.status(500).json({ message: "Lỗi hệ thống" });
+  if (
+    !isValidObjectIdString(conversationId) ||
+    !isValidObjectIdString(memberId)
+  ) {
+    return res.status(400).json({ message: "ID không hợp lệ" });
   }
+
+  const conversation = await Conversation.findById(conversationId)
+    .select("type group.createdBy participants.userId")
+    .lean();
+
+  if (!conversation || conversation.type !== "group") {
+    return res
+      .status(404)
+      .json({ message: "Không tìm thấy nhóm trò chuyện" });
+  }
+
+  const isMember = conversation.participants.some(
+    (p) => p.userId.toString() === userId,
+  );
+  const isTargetInGroup = conversation.participants.some(
+    (p) => p.userId.toString() === memberId,
+  );
+
+  if (!isMember) {
+    return res
+      .status(403)
+      .json({ message: "Bạn không thuộc nhóm trò chuyện này" });
+  }
+
+  if (!isTargetInGroup) {
+    return res
+      .status(404)
+      .json({ message: "Thành viên không thuộc nhóm này" });
+  }
+
+  const isCreator = conversation.group?.createdBy?.toString() === userId;
+  const isSelf = memberId === userId;
+
+  if (!isCreator && !isSelf) {
+    return res
+      .status(403)
+      .json({ message: "Chỉ trưởng nhóm mới có quyền xóa thành viên khác" });
+  }
+
+  const memberObjectId = new mongoose.Types.ObjectId(memberId);
+
+  // Atomic pull/unset avoids lost updates under concurrent member changes
+  const updated = await Conversation.findOneAndUpdate(
+    {
+      _id: conversationId,
+      type: "group",
+      "participants.userId": memberObjectId,
+    },
+    {
+      $pull: {
+        participants: { userId: memberObjectId },
+        seenBy: memberObjectId,
+      },
+      $unset: { [`unreadCounts.${memberId}`]: "" },
+    },
+    { new: true },
+  ).lean();
+
+  if (!updated) {
+    return res
+      .status(404)
+      .json({ message: "Thành viên không thuộc nhóm này" });
+  }
+
+  if (updated.participants.length === 0) {
+    const deleted = await Conversation.deleteOne({
+      _id: conversationId,
+      participants: { $size: 0 },
+    });
+    if (deleted.deletedCount > 0) {
+      await Message.deleteMany({ conversationId });
+    }
+    io.to(memberId).emit("conversation-removed", { conversationId });
+    return res.status(200).json({ conversation: null });
+  }
+
+  if (updated.group?.createdBy?.toString() === memberId) {
+    await Conversation.updateOne(
+      { _id: conversationId, "group.createdBy": memberObjectId },
+      { $set: { "group.createdBy": updated.participants[0].userId } },
+    );
+  }
+
+  const removedUser = await User.findById(memberId).select("fullName").lean();
+  const removedName = removedUser?.fullName || "Thành viên";
+
+  // Actor (req.user._id) is the sender of the system message, not the kicked member
+  const formatted = await saveWithSystemMessage(
+    conversationId,
+    req.user._id,
+    isSelf
+      ? `${removedName} đã rời khỏi nhóm`
+      : `${removedName} đã bị xóa khỏi nhóm`,
+  );
+
+  io.to(memberId).emit("conversation-removed", { conversationId });
+  refreshUserPresence([
+    memberId,
+    ...updated.participants.map((p) => p.userId.toString()),
+  ]);
+
+  return res.status(200).json({ conversation: formatted });
 };

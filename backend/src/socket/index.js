@@ -2,6 +2,8 @@ import { Server } from "socket.io";
 import http from "http";
 import express from "express";
 import { socketAuthMiddleware } from "../middlewares/socketMiddleware.js";
+import Conversation from "../models/Conversation.js";
+import { getFriendIds } from "../utils/friendHelper.js";
 
 const app = express();
 const server = http.createServer(app);
@@ -15,8 +17,60 @@ const io = new Server(server, {
 
 io.use(socketAuthMiddleware);
 
-// userId (string) -> Set<socketId> so closing one tab keeps other tabs online
+// userId -> Set<socketId> so closing one tab keeps other tabs online
 const onlineUsers = new Map();
+// userId -> Set<contactUserId> (friends + conversation peers) for scoped presence broadcasts
+const onlineContactsCache = new Map();
+
+const getVisibleContactIds = async (userId) => {
+  const [friendIds, conversations] = await Promise.all([
+    getFriendIds(userId),
+    Conversation.find({ "participants.userId": userId })
+      .select("participants.userId")
+      .lean(),
+  ]);
+
+  const contacts = new Set(friendIds);
+  for (const convo of conversations) {
+    for (const p of convo.participants || []) {
+      const id = p.userId?.toString();
+      if (id && id !== userId) contacts.add(id);
+    }
+  }
+  contacts.delete(userId);
+  return contacts;
+};
+
+const getOnlineListFor = (userId) => {
+  const contacts = onlineContactsCache.get(userId);
+  if (!contacts) return [];
+  const online = [];
+  for (const cid of contacts) {
+    if (onlineUsers.has(cid)) online.push(cid);
+  }
+  return online;
+};
+
+export const refreshUserPresence = async (userIds) => {
+  const uniqueIds = [...new Set(userIds.map(String))];
+  await Promise.all(
+    uniqueIds.map(async (uid) => {
+      if (!onlineUsers.has(uid)) return;
+      try {
+        const contacts = await getVisibleContactIds(uid);
+        if (!onlineUsers.has(uid)) return;
+        onlineContactsCache.set(uid, contacts);
+        io.to(uid).emit("online-users", getOnlineListFor(uid));
+      } catch {
+        // Presence refresh is best-effort
+      }
+    }),
+  );
+};
+
+export const disconnectUserSockets = (userId) => {
+  io.in(userId.toString()).disconnectSockets(true);
+};
 
 io.on("connection", (socket) => {
   const userId = socket.user._id.toString();
@@ -30,11 +84,23 @@ io.on("connection", (socket) => {
   }
   onlineUsers.get(userId).add(socket.id);
 
-  const onlineIds = Array.from(onlineUsers.keys());
   if (wasOffline) {
-    io.emit("online-users", onlineIds);
-  } else {
-    socket.emit("online-users", onlineIds);
+    getVisibleContactIds(userId)
+      .then((contacts) => {
+        if (!onlineUsers.has(userId)) return;
+        onlineContactsCache.set(userId, contacts);
+        io.to(userId).emit("online-users", getOnlineListFor(userId));
+
+        for (const cid of contacts) {
+          if (!onlineUsers.has(cid)) continue;
+          const peerContacts = onlineContactsCache.get(cid);
+          if (peerContacts) peerContacts.add(userId);
+          io.to(cid).emit("online-users", getOnlineListFor(cid));
+        }
+      })
+      .catch(() => {});
+  } else if (onlineContactsCache.has(userId)) {
+    socket.emit("online-users", getOnlineListFor(userId));
   }
 
   socket.on("disconnect", () => {
@@ -43,7 +109,14 @@ io.on("connection", (socket) => {
     sockets.delete(socket.id);
     if (sockets.size === 0) {
       onlineUsers.delete(userId);
-      io.emit("online-users", Array.from(onlineUsers.keys()));
+      const contacts = onlineContactsCache.get(userId);
+      onlineContactsCache.delete(userId);
+      if (contacts) {
+        for (const cid of contacts) {
+          if (!onlineUsers.has(cid)) continue;
+          io.to(cid).emit("online-users", getOnlineListFor(cid));
+        }
+      }
     }
   });
 });

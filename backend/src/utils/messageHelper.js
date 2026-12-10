@@ -1,17 +1,51 @@
 import Conversation from "../models/Conversation.js";
+import { toPair } from "./friendHelper.js";
 
 export const findOrCreateDirectConversation = async (userId, participantId) => {
-  const existing = await Conversation.findOne({
-    type: "direct",
-    "participants.userId": { $all: [userId, participantId] },
-  });
-  if (existing) return existing;
+  const [a, b] = toPair(userId, participantId);
+  const directKey = `${a}_${b}`;
 
-  return Conversation.create({
-    type: "direct",
-    participants: [{ userId }, { userId: participantId }],
-    lastMessageAt: new Date(),
+  const existing = await Conversation.findOne({
+    $or: [
+      { directKey },
+      {
+        type: "direct",
+        "participants.userId": { $all: [userId, participantId] },
+      },
+    ],
   });
+
+  if (existing) {
+    if (!existing.directKey) {
+      // Backfill canonical key on legacy direct conversations
+      Conversation.updateOne(
+        { _id: existing._id, directKey: { $exists: false } },
+        { $set: { directKey } },
+      ).catch(() => {});
+    }
+    return existing;
+  }
+
+  try {
+    return await Conversation.findOneAndUpdate(
+      { directKey },
+      {
+        $setOnInsert: {
+          type: "direct",
+          directKey,
+          participants: [{ userId }, { userId: participantId }],
+          lastMessageAt: new Date(),
+        },
+      },
+      { upsert: true, new: true },
+    );
+  } catch (error) {
+    // Concurrent upsert race on unique directKey
+    if (error?.code === 11000) {
+      return Conversation.findOne({ directKey });
+    }
+    throw error;
+  }
 };
 
 export const updateConversationAfterCreateMessage = (
@@ -23,7 +57,7 @@ export const updateConversationAfterCreateMessage = (
   const incUnread = {};
 
   for (const p of conversation.participants) {
-    const memberId = p.userId.toString();
+    const memberId = (p.userId?._id ?? p.userId).toString();
     if (memberId !== senderStr) {
       incUnread[`unreadCounts.${memberId}`] = 1;
     }
@@ -61,15 +95,22 @@ export const emitNewMessage = (io, conversation, message) => {
     .filter(Boolean);
   if (participantIds.length === 0) return;
 
-  const senderObj =
-    message.senderId && typeof message.senderId === "object"
-      ? {
-          _id: message.senderId._id,
-          username: message.senderId.username,
-          fullName: message.senderId.fullName,
-          avatarUrl: message.senderId.avatarUrl ?? null,
-        }
-      : { _id: message.senderId };
+  const isPopulatedSender =
+    message.senderId &&
+    typeof message.senderId === "object" &&
+    "username" in message.senderId;
+
+  const senderObj = isPopulatedSender
+    ? {
+        _id: message.senderId._id,
+        username: message.senderId.username,
+        fullName: message.senderId.fullName,
+        avatarUrl: message.senderId.avatarUrl ?? null,
+      }
+    : { _id: message.senderId };
+
+  // Emit SeenUser[] shape matching `read-message` (avoid raw ObjectId[] mismatch)
+  const seenBy = isPopulatedSender ? [senderObj] : [];
 
   io.to(participantIds).emit("new-message", {
     message,
@@ -83,7 +124,7 @@ export const emitNewMessage = (io, conversation, message) => {
         senderId: senderObj,
       },
       lastMessageAt: conversation.lastMessageAt,
-      seenBy: conversation.seenBy ?? [],
+      seenBy,
     },
     unreadCounts: conversation.unreadCounts ?? {},
   });

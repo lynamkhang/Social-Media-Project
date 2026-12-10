@@ -4,13 +4,16 @@ import {
   isValidObjectIdString,
 } from "../utils/friendHelper.js";
 
+export const MAX_GROUP_MEMBERS = 100;
+
 /**
- * Verify that EVERY user the controller is going to use is a friend of the
- * current user. Both `recipientId` and `memberIds` are checked together so a
- * valid `recipientId` can no longer be used to smuggle strangers in `memberIds`.
+ * Verify that EVERY target user is a friend of the current user.
+ * Only direct-message routes should pass `allowExistingConversation: true`
+ * (where sendDirectMessage verifies the real other participant itself).
  */
-export const checkFriendship = async (req, res, next) => {
-  try {
+export const createCheckFriendship =
+  ({ allowExistingConversation = false } = {}) =>
+  async (req, res, next) => {
     const me = req.user._id.toString();
     const { recipientId, memberIds, conversationId } = req.body ?? {};
 
@@ -26,13 +29,17 @@ export const checkFriendship = async (req, res, next) => {
     ];
 
     if (targetIds.length === 0) {
-      // Sending into an existing direct conversation: sendDirectMessage
-      // verifies the friendship with the other participant itself.
-      if (conversationId) return next();
+      if (allowExistingConversation && conversationId) return next();
 
       return res
         .status(400)
         .json({ message: "Cần cung cấp recipientId hoặc memberIds" });
+    }
+
+    if (targetIds.length > MAX_GROUP_MEMBERS) {
+      return res.status(400).json({
+        message: `Tối đa ${MAX_GROUP_MEMBERS} thành viên mỗi lần thao tác`,
+      });
     }
 
     if (!targetIds.every(isValidObjectIdString)) {
@@ -55,44 +62,39 @@ export const checkFriendship = async (req, res, next) => {
     }
 
     return next();
-  } catch (error) {
-    console.error("Lỗi xảy ra khi checkFriendship", error);
-    return res.status(500).json({ message: "Lỗi hệ thống" });
-  }
-};
+  };
+
+export const checkFriendship = createCheckFriendship();
+export const checkDirectMessageFriendship = createCheckFriendship({
+  allowExistingConversation: true,
+});
 
 export const checkGroupMembership = async (req, res, next) => {
-  try {
-    const { conversationId } = req.body ?? {};
-    const userId = req.user._id;
+  const { conversationId } = req.body ?? {};
+  const userId = req.user._id;
 
-    if (!isValidObjectIdString(conversationId)) {
-      return res
-        .status(400)
-        .json({ message: "ID cuộc trò chuyện không hợp lệ" });
-    }
-
-    const conversation = await Conversation.findById(conversationId);
-
-    if (!conversation || conversation.type !== "group") {
-      return res
-        .status(404)
-        .json({ message: "Không tìm thấy cuộc trò chuyện" });
-    }
-
-    const isMember = conversation.participants.some(
-      (p) => p.userId.toString() === userId.toString(),
-    );
-
-    if (!isMember) {
-      return res.status(403).json({ message: "Bạn không thuộc group này." });
-    }
-
-    req.conversation = conversation;
-
-    return next();
-  } catch (error) {
-    console.error("Lỗi checkGroupMembership:", error);
-    return res.status(500).json({ message: "Lỗi hệ thống" });
+  if (!isValidObjectIdString(conversationId)) {
+    return res
+      .status(400)
+      .json({ message: "ID cuộc trò chuyện không hợp lệ" });
   }
+
+  const conversation = await Conversation.findById(conversationId);
+
+  if (!conversation || conversation.type !== "group") {
+    return res
+      .status(404)
+      .json({ message: "Không tìm thấy cuộc trò chuyện" });
+  }
+
+  const isMember = conversation.participants.some(
+    (p) => p.userId.toString() === userId.toString(),
+  );
+
+  if (!isMember) {
+    return res.status(403).json({ message: "Bạn không thuộc group này." });
+  }
+
+  req.conversation = conversation;
+  return next();
 };
