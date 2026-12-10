@@ -22,6 +22,7 @@ const groupSchema = new mongoose.Schema(
     name: {
       type: String,
       trim: true,
+      maxlength: 100,
     },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
@@ -35,7 +36,7 @@ const groupSchema = new mongoose.Schema(
 
 const lastMessageSchema = new mongoose.Schema(
   {
-    _id: { type: String },
+    _id: { type: mongoose.Schema.Types.ObjectId },
     content: {
       type: String,
       default: null,
@@ -64,6 +65,10 @@ const conversationSchema = new mongoose.Schema(
       type: String,
       enum: ["direct", "group"],
       required: true,
+    },
+    // Canonical sorted "minId_maxId" key for direct conversations (prevents TOCTOU duplicates)
+    directKey: {
+      type: String,
     },
     participants: {
       type: [participantSchema],
@@ -99,7 +104,15 @@ const conversationSchema = new mongoose.Schema(
 conversationSchema.index({
   "participants.userId": 1,
   lastMessageAt: -1,
+  updatedAt: -1,
 });
+conversationSchema.index(
+  { directKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { directKey: { $type: "string" } },
+  }
+);
 
 const Conversation = mongoose.model("Conversation", conversationSchema);
 export default Conversation;
