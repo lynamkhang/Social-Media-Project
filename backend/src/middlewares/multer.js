@@ -1,6 +1,7 @@
 import multer from "multer";
 import path from "path";
 import fs from "fs";
+import fsp from "fs/promises";
 import { fileURLToPath } from "url";
 
 // backend/uploads — resolved from this file so it does not depend on the
@@ -8,6 +9,25 @@ import { fileURLToPath } from "url";
 // when `destination` is a function, so we create it once at startup.
 const UPLOAD_DIR = fileURLToPath(new URL("../../uploads", import.meta.url));
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+
+// Remove orphaned temp files left behind by a previous crash
+export const cleanupStaleUploads = async (maxAgeMs = 60 * 60 * 1000) => {
+  try {
+    const entries = await fsp.readdir(UPLOAD_DIR);
+    const cutoff = Date.now() - maxAgeMs;
+    await Promise.all(
+      entries.map(async (name) => {
+        const fullPath = path.join(UPLOAD_DIR, name);
+        const stat = await fsp.stat(fullPath).catch(() => null);
+        if (stat?.isFile() && stat.mtimeMs < cutoff) {
+          await fsp.unlink(fullPath).catch(() => {});
+        }
+      }),
+    );
+  } catch {
+    // Non-fatal startup housekeeping
+  }
+};
 
 // Configure storage
 const storage = multer.diskStorage({
