@@ -4,6 +4,14 @@ import {
   deletePost,
   updatePost,
   getPosts,
+  getPostById,
+  toggleLike,
+  getComments,
+  createComment,
+  updateComment,
+  toggleHideComment,
+  reactComment,
+  deleteComment,
 } from "../controllers/postController.js";
 import upload from "../middlewares/multer.js";
 import { createRateLimit } from "../middlewares/rateLimit.js";
@@ -17,6 +25,39 @@ router.post("/", createRateLimit(10), upload.array("media", 10), createPost);
 router.put("/:postId/update", postMutationRateLimit, updatePost);
 
 router.delete("/:postId/delete", postMutationRateLimit, deletePost);
+
+router.post("/:postId/like", postMutationRateLimit, toggleLike);
+
+router.get("/:postId/comments", getComments);
+
+router.post(
+  "/:postId/comments",
+  postMutationRateLimit,
+  upload.array("media", 4),
+  createComment,
+);
+
+router.post(
+  "/:postId/comments/:commentId/react",
+  postMutationRateLimit,
+  reactComment,
+);
+
+router.put(
+  "/:postId/comments/:commentId",
+  postMutationRateLimit,
+  updateComment,
+);
+
+router.patch(
+  "/:postId/comments/:commentId/hide",
+  postMutationRateLimit,
+  toggleHideComment,
+);
+
+router.delete("/:postId/comments/:commentId", postMutationRateLimit, deleteComment);
+
+router.get("/:postId", getPostById);
 
 router.get("/", getPosts);
 

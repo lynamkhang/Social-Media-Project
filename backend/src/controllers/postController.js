@@ -1,12 +1,22 @@
-import fs from "fs/promises";
 import Post from "../models/Post.js";
-import cloudinary from "../libs/cloudinary.js";
-import { getFriendIds, isValidObjectIdString } from "../utils/friendHelper.js";
+import PostLike from "../models/PostLike.js";
+import Comment, { COMMENT_REACTION_TYPES } from "../models/Comment.js";
+import {
+  cleanupTempFiles,
+  destroyCloudinaryMedia,
+  uploadMediaFiles,
+} from "../utils/mediaHelper.js";
+import {
+  getFriendIds,
+  isFriend,
+  isValidObjectIdString,
+} from "../utils/friendHelper.js";
 import { buildCursor, parseCursorFilter } from "../utils/pagination.js";
+import { notifyUser } from "../utils/notificationHelper.js";
 
 const VALID_VISIBILITIES = ["public", "private", "friends"];
-const VALID_MEDIA_TYPES = new Set(["image", "video"]);
 const MAX_CAPTION_LENGTH = 5000;
+const MAX_COMMENT_LENGTH = 2000;
 const MAX_TAGS = 20;
 const MAX_TAG_LENGTH = 50;
 const MAX_LOCATION_LENGTH = 200;
@@ -90,30 +100,6 @@ const normalizeLocation = (raw) => {
   return { value: { name } };
 };
 
-const cleanupTempFiles = (files) =>
-  Promise.all(files.map((f) => fs.unlink(f.path).catch(() => {})));
-
-const destroyCloudinaryMedia = async (items) => {
-  if (!items || items.length === 0) return;
-  const results = await Promise.allSettled(
-    items.map((m) =>
-      cloudinary.uploader.destroy(m.publicId, { resource_type: m.type }),
-    ),
-  );
-  results.forEach((res, idx) => {
-    if (res.status === "rejected") {
-      console.error(
-        JSON.stringify({
-          level: "error",
-          event: "cloudinary_destroy_failed",
-          publicId: items[idx]?.publicId,
-          reason: res.reason?.message ?? String(res.reason),
-        }),
-      );
-    }
-  });
-};
-
 export const createPost = async (req, res) => {
   const files = req.files || [];
   let uploadedMedia = [];
@@ -152,32 +138,7 @@ export const createPost = async (req, res) => {
     }
 
     if (files.length > 0) {
-      const settled = await Promise.allSettled(
-        files.map((file) =>
-          cloudinary.uploader.upload(file.path, {
-            folder: "social_media_posts",
-            resource_type: "auto",
-          }),
-        ),
-      );
-      uploadedMedia = settled
-        .filter((r) => r.status === "fulfilled")
-        .map((r) => ({
-          url: r.value.secure_url,
-          type: r.value.resource_type,
-          publicId: r.value.public_id,
-        }));
-
-      const failed = settled.find((r) => r.status === "rejected");
-      if (failed) {
-        throw failed.reason;
-      }
-
-      if (uploadedMedia.some((m) => !VALID_MEDIA_TYPES.has(m.type))) {
-        const err = new Error("Chỉ hỗ trợ tệp hình ảnh và video hợp lệ");
-        err.status = 400;
-        throw err;
-      }
+      uploadedMedia = await uploadMediaFiles(files, "social_media_posts");
     }
 
     const hasImage = uploadedMedia.some((m) => m.type === "image");
@@ -305,7 +266,19 @@ export const deletePost = async (req, res) => {
     });
   }
 
-  await destroyCloudinaryMedia(deleted.media || []);
+  const commentsWithMedia = await Comment.find({
+    postId,
+    "media.0": { $exists: true },
+  })
+    .select("media")
+    .lean();
+  const commentMedia = commentsWithMedia.flatMap((c) => c.media || []);
+
+  await Promise.all([
+    destroyCloudinaryMedia([...(deleted.media || []), ...commentMedia]),
+    PostLike.deleteMany({ postId }),
+    Comment.deleteMany({ postId }),
+  ]);
 
   return res.status(200).json({ message: "Đã xóa bài đăng thành công" });
 };
@@ -345,5 +318,646 @@ export const getPosts = async (req, res) => {
     nextCursor = buildCursor(posts[posts.length - 1]);
   }
 
-  return res.status(200).json({ posts, nextCursor });
+  const likedRows =
+    posts.length > 0
+      ? await PostLike.find({
+          userId,
+          postId: { $in: posts.map((p) => p._id) },
+        })
+          .select("postId")
+          .lean()
+      : [];
+  const likedSet = new Set(likedRows.map((r) => r.postId.toString()));
+  const enrichedPosts = posts.map((p) => ({
+    ...p,
+    isLiked: likedSet.has(p._id.toString()),
+  }));
+
+  return res.status(200).json({ posts: enrichedPosts, nextCursor });
+};
+
+export const getPostById = async (req, res) => {
+  const { postId } = req.params;
+  const userId = req.user._id;
+
+  if (!isValidObjectIdString(postId)) {
+    return res.status(400).json({ message: "ID bài đăng không hợp lệ" });
+  }
+
+  const access = await findAccessiblePost(postId, userId);
+  if (access.status) {
+    return res.status(access.status).json({ message: access.message });
+  }
+
+  const [post, liked] = await Promise.all([
+    Post.findOne({ _id: postId, isArchived: false })
+      .populate("userId", "username fullName avatarUrl")
+      .lean(),
+    PostLike.exists({ postId, userId }),
+  ]);
+
+  if (!post) {
+    return res.status(404).json({ message: "Không tìm thấy bài đăng" });
+  }
+
+  return res.status(200).json({ post: { ...post, isLiked: Boolean(liked) } });
+};
+
+export const normalizeCommentContent = (raw, hasMedia = false) => {
+  if (raw === undefined || raw === null || raw === "") {
+    if (hasMedia) return { value: "" };
+    return { error: "Nội dung bình luận không được để trống" };
+  }
+  if (typeof raw !== "string") {
+    return { error: "Nội dung bình luận phải là chuỗi văn bản" };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed && !hasMedia) {
+    return { error: "Nội dung bình luận không được để trống" };
+  }
+  if (trimmed.length > MAX_COMMENT_LENGTH) {
+    return {
+      error: `Bình luận không được vượt quá ${MAX_COMMENT_LENGTH} ký tự`,
+    };
+  }
+  return { value: trimmed };
+};
+
+const findAccessiblePost = async (postId, userId) => {
+  const post = await Post.findOne({ _id: postId, isArchived: false })
+    .select("userId visibility likesCount commentsCount")
+    .lean();
+  if (!post) return { status: 404, message: "Không tìm thấy bài đăng" };
+  if (
+    post.visibility === "public" ||
+    post.userId.toString() === userId.toString()
+  ) {
+    return { post };
+  }
+  if (post.visibility === "friends" && (await isFriend(userId, post.userId))) {
+    return { post };
+  }
+  return {
+    status: 403,
+    message: "Bạn không có quyền tương tác với bài đăng này",
+  };
+};
+
+const VALID_COMMENT_REACTIONS = new Set(COMMENT_REACTION_TYPES);
+
+export const summarizeCommentReactions = (reactions, currentUserId) => {
+  const counts = {};
+  let myReaction = null;
+  const viewerId = currentUserId ? currentUserId.toString() : null;
+  for (const r of reactions || []) {
+    if (!r?.type) continue;
+    counts[r.type] = (counts[r.type] || 0) + 1;
+    if (viewerId && r.userId?.toString() === viewerId) {
+      myReaction = r.type;
+    }
+  }
+  return { reactions: counts, myReaction };
+};
+
+export const formatComment = (
+  doc,
+  fallbackAuthor = { _id: "", fullName: "Thành viên UITSocial" },
+  currentUserId = null,
+  fallbackReplyToUser = null,
+  isPostOwner = false,
+) => {
+  const replyUser =
+    doc.replyToUserId &&
+    typeof doc.replyToUserId === "object" &&
+    typeof doc.replyToUserId.fullName === "string"
+      ? {
+          _id: doc.replyToUserId._id,
+          username: doc.replyToUserId.username,
+          fullName: doc.replyToUserId.fullName,
+        }
+      : fallbackReplyToUser;
+  const { reactions, myReaction } = summarizeCommentReactions(
+    doc.reactions,
+    currentUserId,
+  );
+  return {
+    _id: doc._id,
+    author:
+      doc.userId &&
+      typeof doc.userId === "object" &&
+      typeof doc.userId.fullName === "string"
+        ? {
+            _id: doc.userId._id,
+            username: doc.userId.username,
+            fullName: doc.userId.fullName,
+            avatarUrl: doc.userId.avatarUrl,
+          }
+        : fallbackAuthor,
+    content: doc.content ?? "",
+    media: doc.media ?? [],
+    parentId: doc.parentId ? doc.parentId.toString() : null,
+    replyToUser: replyUser,
+    reactions,
+    myReaction,
+    // Soft-moderation: only expose hidden status to the post owner, never to the comment author
+    isHidden: isPostOwner ? Boolean(doc.isHidden) : false,
+    editedAt: doc.editedAt ?? null,
+    createdAt: doc.createdAt,
+  };
+};
+
+export const toggleLike = async (req, res) => {
+  const { postId } = req.params;
+  const userId = req.user._id;
+  const desired = req.body?.liked;
+
+  if (!isValidObjectIdString(postId)) {
+    return res.status(400).json({ message: "ID bài đăng không hợp lệ" });
+  }
+  if (desired !== undefined && typeof desired !== "boolean") {
+    return res.status(400).json({ message: "Trạng thái liked không hợp lệ" });
+  }
+
+  const access = await findAccessiblePost(postId, userId);
+  if (access.status) {
+    return res.status(access.status).json({ message: access.message });
+  }
+
+  if (desired !== true) {
+    const removed = await PostLike.deleteOne({ postId, userId });
+    if (removed.deletedCount > 0) {
+      const updated = await Post.findOneAndUpdate(
+        { _id: postId, likesCount: { $gt: 0 } },
+        { $inc: { likesCount: -1 } },
+        { new: true },
+      )
+        .select("likesCount")
+        .lean();
+      return res.status(200).json({
+        liked: false,
+        likesCount: updated?.likesCount ?? 0,
+      });
+    }
+    if (desired === false) {
+      return res.status(200).json({
+        liked: false,
+        likesCount: access.post.likesCount ?? 0,
+      });
+    }
+  }
+
+  try {
+    await PostLike.create({ postId, userId });
+    const updated = await Post.findByIdAndUpdate(
+      postId,
+      { $inc: { likesCount: 1 } },
+      { new: true },
+    )
+      .select("likesCount")
+      .lean();
+    notifyUser({
+      recipientId: access.post.userId,
+      actor: req.user,
+      type: "post_like",
+      postId,
+    }).catch(() => {});
+    return res.status(200).json({
+      liked: true,
+      likesCount: updated?.likesCount ?? 1,
+    });
+  } catch (err) {
+    if (err?.code === 11000) {
+      const current = await Post.findById(postId).select("likesCount").lean();
+      return res.status(200).json({
+        liked: true,
+        likesCount: current?.likesCount ?? 1,
+      });
+    }
+    throw err;
+  }
+};
+
+export const getComments = async (req, res) => {
+  const { postId } = req.params;
+  const userId = req.user._id;
+
+  if (!isValidObjectIdString(postId)) {
+    return res.status(400).json({ message: "ID bài đăng không hợp lệ" });
+  }
+
+  const access = await findAccessiblePost(postId, userId);
+  if (access.status) {
+    return res.status(access.status).json({ message: access.message });
+  }
+
+  const isPostOwner = access.post.userId.toString() === userId.toString();
+  const commentFilter = isPostOwner
+    ? { postId }
+    : { postId, $or: [{ isHidden: { $ne: true } }, { userId }] };
+
+  const [rawComments, hiddenRoots] = await Promise.all([
+    Comment.find(commentFilter)
+      .sort({ createdAt: 1, _id: 1 })
+      .limit(200)
+      .populate("userId", "username fullName avatarUrl")
+      .populate("replyToUserId", "username fullName")
+      .lean(),
+    isPostOwner
+      ? Promise.resolve([])
+      : Comment.find({ postId, parentId: null, isHidden: true })
+          .select("_id userId")
+          .lean(),
+  ]);
+
+  const hiddenRootIdsForViewer = new Set(
+    hiddenRoots
+      .filter((r) => r.userId.toString() !== userId.toString())
+      .map((r) => r._id.toString()),
+  );
+
+  const visibleComments =
+    hiddenRootIdsForViewer.size > 0
+      ? rawComments.filter(
+          (c) =>
+            !c.parentId ||
+            !hiddenRootIdsForViewer.has(c.parentId.toString()) ||
+            c.userId?._id?.toString() === userId.toString(),
+        )
+      : rawComments;
+
+  return res.status(200).json({
+    comments: visibleComments.map((c) =>
+      formatComment(c, undefined, userId, null, isPostOwner),
+    ),
+  });
+};
+
+export const createComment = async (req, res) => {
+  const files = req.files || [];
+  let uploadedMedia = [];
+
+  try {
+    const { postId } = req.params;
+    const userId = req.user._id;
+    const rawParentId = req.body?.parentId;
+
+    if (!isValidObjectIdString(postId)) {
+      return res.status(400).json({ message: "ID bài đăng không hợp lệ" });
+    }
+
+    if (
+      rawParentId !== undefined &&
+      rawParentId !== null &&
+      rawParentId !== "" &&
+      !isValidObjectIdString(rawParentId)
+    ) {
+      return res.status(400).json({ message: "ID bình luận cha không hợp lệ" });
+    }
+
+    const parsed = normalizeCommentContent(req.body?.content, files.length > 0);
+    if (parsed.error) {
+      return res.status(400).json({ message: parsed.error });
+    }
+
+    const access = await findAccessiblePost(postId, userId);
+    if (access.status) {
+      return res.status(access.status).json({ message: access.message });
+    }
+
+    let resolvedParentId = null;
+    let replyToUserId = null;
+    let replyToUser = null;
+    if (rawParentId) {
+      const target = await Comment.findOne({ _id: rawParentId, postId })
+        .select("parentId userId")
+        .populate("userId", "username fullName")
+        .lean();
+      if (!target) {
+        return res
+          .status(404)
+          .json({ message: "Bình luận được trả lời không tồn tại" });
+      }
+      // Flatten replies-to-replies to 1 thread level while keeping @mention target
+      resolvedParentId = target.parentId ?? target._id;
+      replyToUserId = target.userId?._id ?? target.userId;
+      if (target.userId && typeof target.userId.fullName === "string") {
+        replyToUser = {
+          _id: target.userId._id,
+          username: target.userId.username,
+          fullName: target.userId.fullName,
+        };
+      }
+    }
+
+    if (files.length > 0) {
+      uploadedMedia = await uploadMediaFiles(files, "social_media_comments");
+    }
+
+    const created = await Comment.create({
+      postId,
+      userId,
+      parentId: resolvedParentId,
+      replyToUserId,
+      content: parsed.value,
+      media: uploadedMedia,
+    });
+
+    const updatedPost = await Post.findByIdAndUpdate(
+      postId,
+      { $inc: { commentsCount: 1 } },
+      { new: true },
+    )
+      .select("commentsCount")
+      .lean();
+
+    const author = {
+      _id: req.user._id,
+      username: req.user.username,
+      fullName: req.user.fullName,
+      avatarUrl: req.user.avatarUrl,
+    };
+
+    const preview =
+      parsed.value ||
+      (uploadedMedia.some((m) => m.type === "video") ? "[Video]" : "[Hình ảnh]");
+
+    notifyUser({
+      recipientId: access.post.userId,
+      actor: req.user,
+      type: "post_comment",
+      postId,
+      commentId: created._id,
+      preview,
+    }).catch(() => {});
+
+    if (
+      replyToUserId &&
+      replyToUserId.toString() !== access.post.userId.toString()
+    ) {
+      notifyUser({
+        recipientId: replyToUserId,
+        actor: req.user,
+        type: "post_comment",
+        postId,
+        commentId: created._id,
+        preview,
+      }).catch(() => {});
+    }
+
+    return res.status(201).json({
+      comment: formatComment(created, author, userId, replyToUser),
+      commentsCount: updatedPost?.commentsCount ?? 1,
+    });
+  } catch (error) {
+    if (uploadedMedia.length > 0) {
+      await destroyCloudinaryMedia(uploadedMedia);
+    }
+    throw error;
+  } finally {
+    if (files.length > 0) {
+      await cleanupTempFiles(files);
+    }
+  }
+};
+
+export const reactComment = async (req, res) => {
+  const { postId, commentId } = req.params;
+  const userId = req.user._id;
+  const reaction = req.body?.reaction;
+
+  if (!isValidObjectIdString(postId) || !isValidObjectIdString(commentId)) {
+    return res.status(400).json({ message: "ID không hợp lệ" });
+  }
+  if (
+    reaction !== null &&
+    (typeof reaction !== "string" || !VALID_COMMENT_REACTIONS.has(reaction))
+  ) {
+    return res.status(400).json({ message: "Loại cảm xúc không hợp lệ" });
+  }
+
+  const access = await findAccessiblePost(postId, userId);
+  if (access.status) {
+    return res.status(access.status).json({ message: access.message });
+  }
+
+  let updated;
+  if (reaction === null) {
+    updated = await Comment.findOneAndUpdate(
+      { _id: commentId, postId },
+      { $pull: { reactions: { userId } } },
+      { new: true },
+    )
+      .select("reactions")
+      .lean();
+  } else {
+    updated = await Comment.findOneAndUpdate(
+      { _id: commentId, postId, "reactions.userId": userId },
+      { $set: { "reactions.$.type": reaction } },
+      { new: true },
+    )
+      .select("reactions")
+      .lean();
+
+    if (!updated) {
+      updated = await Comment.findOneAndUpdate(
+        { _id: commentId, postId, "reactions.userId": { $ne: userId } },
+        { $push: { reactions: { userId, type: reaction } } },
+        { new: true },
+      )
+        .select("reactions")
+        .lean();
+    }
+
+    if (!updated) {
+      // Retry once if a concurrent request inserted this user's reaction between the two updates
+      updated = await Comment.findOneAndUpdate(
+        { _id: commentId, postId, "reactions.userId": userId },
+        { $set: { "reactions.$.type": reaction } },
+        { new: true },
+      )
+        .select("reactions")
+        .lean();
+    }
+  }
+
+  if (!updated) {
+    return res.status(404).json({ message: "Không tìm thấy bình luận" });
+  }
+
+  return res.status(200).json(summarizeCommentReactions(updated.reactions, userId));
+};
+
+export const updateComment = async (req, res) => {
+  const { postId, commentId } = req.params;
+  const userId = req.user._id;
+
+  if (!isValidObjectIdString(postId) || !isValidObjectIdString(commentId)) {
+    return res.status(400).json({ message: "ID không hợp lệ" });
+  }
+
+  const postExists = await Post.exists({ _id: postId, isArchived: false });
+  if (!postExists) {
+    return res.status(404).json({ message: "Không tìm thấy bài đăng" });
+  }
+
+  const target = await Comment.findOne({ _id: commentId, postId })
+    .select("userId content media")
+    .lean();
+  if (!target) {
+    return res.status(404).json({ message: "Không tìm thấy bình luận" });
+  }
+  if (target.userId.toString() !== userId.toString()) {
+    return res
+      .status(403)
+      .json({ message: "Bạn không có quyền chỉnh sửa bình luận này" });
+  }
+
+  const parsed = normalizeCommentContent(
+    req.body?.content,
+    (target.media?.length ?? 0) > 0,
+  );
+  if (parsed.error) {
+    return res.status(400).json({ message: parsed.error });
+  }
+
+  const unchanged = parsed.value === (target.content ?? "");
+  const updated = unchanged
+    ? await Comment.findById(commentId)
+        .populate("userId", "username fullName avatarUrl")
+        .populate("replyToUserId", "username fullName")
+        .lean()
+    : await Comment.findOneAndUpdate(
+        { _id: commentId, postId, userId },
+        { $set: { content: parsed.value, editedAt: new Date() } },
+        { new: true },
+      )
+        .populate("userId", "username fullName avatarUrl")
+        .populate("replyToUserId", "username fullName")
+        .lean();
+
+  if (!updated) {
+    return res.status(404).json({ message: "Không tìm thấy bình luận" });
+  }
+
+  return res.status(200).json({
+    comment: formatComment(updated, undefined, userId),
+  });
+};
+
+export const toggleHideComment = async (req, res) => {
+  const { postId, commentId } = req.params;
+  const userId = req.user._id;
+  const desired = req.body?.hidden;
+
+  if (!isValidObjectIdString(postId) || !isValidObjectIdString(commentId)) {
+    return res.status(400).json({ message: "ID không hợp lệ" });
+  }
+  if (desired !== undefined && typeof desired !== "boolean") {
+    return res.status(400).json({ message: "Trạng thái ẩn không hợp lệ" });
+  }
+
+  const post = await Post.findOne({ _id: postId, isArchived: false })
+    .select("userId")
+    .lean();
+  if (!post) {
+    return res.status(404).json({ message: "Không tìm thấy bài đăng" });
+  }
+  if (post.userId.toString() !== userId.toString()) {
+    return res
+      .status(403)
+      .json({ message: "Chỉ chủ bài viết mới có quyền ẩn bình luận" });
+  }
+
+  const target = await Comment.findOne({ _id: commentId, postId })
+    .select("userId isHidden")
+    .lean();
+  if (!target) {
+    return res.status(404).json({ message: "Không tìm thấy bình luận" });
+  }
+  if (target.userId.toString() === userId.toString()) {
+    return res
+      .status(400)
+      .json({ message: "Bạn không thể ẩn bình luận của chính mình" });
+  }
+
+  const nextHidden = typeof desired === "boolean" ? desired : !target.isHidden;
+  await Comment.updateOne(
+    { _id: commentId, postId },
+    { $set: { isHidden: nextHidden } },
+  );
+
+  return res.status(200).json({ commentId, isHidden: nextHidden });
+};
+
+export const deleteComment = async (req, res) => {
+  const { postId, commentId } = req.params;
+  const userId = req.user._id;
+
+  if (!isValidObjectIdString(postId) || !isValidObjectIdString(commentId)) {
+    return res.status(400).json({ message: "ID không hợp lệ" });
+  }
+
+  const post = await Post.findOne({ _id: postId, isArchived: false })
+    .select("userId")
+    .lean();
+  if (!post) {
+    return res.status(404).json({ message: "Không tìm thấy bài đăng" });
+  }
+
+  const isPostOwner = post.userId.toString() === userId.toString();
+  const deleted = await Comment.findOneAndDelete(
+    isPostOwner
+      ? { _id: commentId, postId }
+      : { _id: commentId, postId, userId },
+  ).lean();
+
+  if (!deleted) {
+    const exists = await Comment.exists({ _id: commentId, postId });
+    return res.status(exists ? 403 : 404).json({
+      message: exists
+        ? "Bạn không có quyền xóa bình luận này"
+        : "Không tìm thấy bình luận",
+    });
+  }
+
+  let removedCount = 1;
+  const mediaToDestroy = [...(deleted.media || [])];
+  if (!deleted.parentId) {
+    const childWithMedia = await Comment.find({
+      postId,
+      parentId: commentId,
+      "media.0": { $exists: true },
+    })
+      .select("media")
+      .lean();
+    for (const c of childWithMedia) {
+      mediaToDestroy.push(...(c.media || []));
+    }
+    const childResult = await Comment.deleteMany({ postId, parentId: commentId });
+    removedCount += childResult.deletedCount ?? 0;
+  }
+
+  const [updatedPost] = await Promise.all([
+    Post.findByIdAndUpdate(
+      postId,
+      [
+        {
+          $set: {
+            commentsCount: {
+              $max: [0, { $subtract: ["$commentsCount", removedCount] }],
+            },
+          },
+        },
+      ],
+      { new: true },
+    )
+      .select("commentsCount")
+      .lean(),
+    destroyCloudinaryMedia(mediaToDestroy),
+  ]);
+
+  return res.status(200).json({
+    message: "Đã xóa bình luận",
+    commentsCount: updatedPost?.commentsCount ?? 0,
+  });
 };
