@@ -1,23 +1,62 @@
 import { chatService } from "@/services/chatService";
+import { toast } from "sonner";
 import { useAuthStore } from "./useAuthStore";
-import type { Conversation, LastMessage, Message, SeenUser } from "@/types/chat";
+import type { ReactionType } from "@/lib/utils";
+import type {
+  Conversation,
+  LastMessage,
+  Message,
+  MessageMediaItem,
+  MessageReaction,
+  MessageReply,
+  SeenUser,
+} from "@/types/chat";
 import type { ChatState } from "@/types/store";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+
+const msgReactSeq: Record<string, number> = {};
+const msgReactBaseline: Record<string, MessageReaction[]> = {};
+
+const normalizeReactions = (raw?: MessageReaction[]): MessageReaction[] =>
+  (raw ?? []).map((r) => ({
+    userId:
+      typeof r.userId === "string"
+        ? r.userId
+        : (r.userId as unknown as { _id?: string })?._id ?? String(r.userId),
+    type: r.type,
+  }));
+
+const applyOptimisticMsgReaction = (
+  reactions: MessageReaction[],
+  userId: string,
+  nextReaction: ReactionType | null,
+): MessageReaction[] => {
+  const withoutMine = reactions.filter((r) => r.userId !== userId);
+  return nextReaction ? [...withoutMine, { userId, type: nextReaction }] : withoutMine;
+};
 
 const normalizeMessage = (msg: Message, currentUserId?: string): Message => {
   const senderId =
     typeof msg.senderId === "string"
       ? msg.senderId
       : (msg.senderId as unknown as { _id: string })._id;
-  return { ...msg, senderId, isOwn: senderId === currentUserId };
+  return {
+    ...msg,
+    senderId,
+    reactions: normalizeReactions(msg.reactions),
+    isOwn: senderId === currentUserId,
+  };
 };
 
 const mergeIncomingMessage = (items: Message[], incoming: Message) => {
   if (items.some((m) => m._id === incoming._id)) return items;
   if (incoming.isOwn) {
     const tempIdx = items.findIndex(
-      (m) => m._id.startsWith("temp-") && m.content === incoming.content,
+      (m) =>
+        m._id.startsWith("temp-") &&
+        ((incoming.clientMessageId && m._id === incoming.clientMessageId) ||
+          m.content === incoming.content),
     );
     if (tempIdx !== -1) {
       return items.map((m, i) =>
@@ -43,19 +82,39 @@ const createTempMessage = (
   conversationId: string,
   senderId: string,
   content: string,
-  mediaUrls?: string[],
+  localMedia?: MessageMediaItem[],
+  replyTo?: MessageReply | null,
 ): Message => {
   const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const hasMedia = (localMedia?.length ?? 0) > 0;
+  const messageType = hasMedia
+    ? localMedia!.some((m) => m.type === "video")
+      ? "video"
+      : "image"
+    : "text";
   return {
     _id: tempId,
     clientKey: tempId,
     conversationId,
     senderId,
     content,
-    mediaUrls,
+    messageType,
+    media: localMedia ?? [],
+    mediaUrls: (localMedia ?? []).map((m) => m.url),
+    replyTo: replyTo ?? null,
     createdAt: new Date().toISOString(),
     isOwn: true,
   };
+};
+
+const buildLocalMedia = (files?: File[]): MessageMediaItem[] =>
+  (files ?? []).map((file) => ({
+    url: URL.createObjectURL(file),
+    type: file.type.startsWith("video/") ? "video" : "image",
+  }));
+
+const revokeLocalMedia = (items: MessageMediaItem[]) => {
+  items.forEach((m) => URL.revokeObjectURL(m.url));
 };
 
 const bumpConversation = (
@@ -73,9 +132,17 @@ const bumpConversation = (
 
 const buildOwnLastMessage = (sent: Message): LastMessage => {
   const user = useAuthStore.getState().user;
+  const preview =
+    sent.content ||
+    (sent.messageType === "video"
+      ? "[Video]"
+      : sent.messageType === "image"
+        ? "[Hình ảnh]"
+        : "");
   return {
     _id: sent._id,
-    content: sent.content,
+    content: preview,
+    messageType: sent.messageType,
     createdAt: sent.createdAt,
     senderId: user
       ? {
@@ -134,16 +201,92 @@ export const useChatStore = create<ChatState>()(
       messages: {},
       activeConversationId: null,
       draftConversation: null,
+      replyingTo: null,
+      dockOpen: false,
+      dockMinimized: false,
       convoLoading: false,
       messageLoading: false,
 
-      setActiveConversation: (id) => set({ activeConversationId: id }),
+      setActiveConversation: (id) =>
+        set({ activeConversationId: id, replyingTo: null }),
       setDraftConversation: (convo) => set({ draftConversation: convo }),
+      setReplyingTo: (message) => set({ replyingTo: message }),
+      openChatDock: (convo) => {
+        const isDesktop =
+          typeof window !== "undefined" &&
+          window.matchMedia("(min-width: 768px)").matches;
+        if (convo) {
+          void get().selectConversation(convo);
+        } else {
+          const active = get().conversations.find(
+            (c) => c._id === get().activeConversationId,
+          );
+          const uid = useAuthStore.getState().user?._id ?? "";
+          if (active && (active.unreadCounts?.[uid] ?? 0) > 0) {
+            void get().markAsRead(active._id);
+          }
+        }
+        if (isDesktop) {
+          set({ dockOpen: true, dockMinimized: false });
+          return true;
+        }
+        return false;
+      },
+      openDirectChat: (target) => {
+        const currentUser = useAuthStore.getState().user;
+        if (!currentUser) return false;
+        const existing = get().conversations.find(
+          (c) =>
+            c.type === "direct" &&
+            c.participants.some((p) => p._id === target._id),
+        );
+        const convo: Conversation = existing ?? {
+          _id: `draft-${target._id}`,
+          type: "direct",
+          participants: [
+            {
+              _id: currentUser._id,
+              username: currentUser.username,
+              fullName: currentUser.fullName,
+              avatarUrl: currentUser.avatarUrl ?? null,
+              joinedAt: "",
+            },
+            {
+              _id: target._id,
+              username: target.username,
+              fullName: target.fullName,
+              avatarUrl: target.avatarUrl ?? null,
+              joinedAt: "",
+            },
+          ],
+          seenBy: [],
+          lastMessage: null,
+          unreadCounts: {},
+          createdAt: "",
+          updatedAt: "",
+          isplaceholder: true,
+        };
+        return get().openChatDock(convo);
+      },
+      closeChatDock: () => set({ dockOpen: false, dockMinimized: false }),
+      setDockMinimized: (minimized) => {
+        set({ dockMinimized: minimized });
+        if (!minimized) {
+          const active = get().conversations.find(
+            (c) => c._id === get().activeConversationId,
+          );
+          const uid = useAuthStore.getState().user?._id ?? "";
+          if (active && (active.unreadCounts?.[uid] ?? 0) > 0) {
+            void get().markAsRead(active._id);
+          }
+        }
+      },
       selectConversation: async (convo) => {
         const userId = useAuthStore.getState().user?._id ?? "";
         set({
           activeConversationId: convo._id,
           draftConversation: convo.isplaceholder ? convo : null,
+          replyingTo: null,
         });
         if (convo.isplaceholder) return;
 
@@ -155,11 +298,16 @@ export const useChatStore = create<ChatState>()(
         }
       },
       reset: () => {
+        for (const k of Object.keys(msgReactSeq)) delete msgReactSeq[k];
+        for (const k of Object.keys(msgReactBaseline)) delete msgReactBaseline[k];
         set({
           conversations: [],
           messages: {},
           activeConversationId: null,
           draftConversation: null,
+          replyingTo: null,
+          dockOpen: false,
+          dockMinimized: false,
           convoLoading: false,
           messageLoading: false,
         });
@@ -217,15 +365,16 @@ export const useChatStore = create<ChatState>()(
           set({ messageLoading: false });
         }
       },
-      sendDirectMessage: async (recipientId, content, mediaUrls) => {
+      sendDirectMessage: async (recipientId, content, files, replyTo) => {
         const { activeConversationId, draftConversation, conversations } =
           get();
         const userId = useAuthStore.getState().user?._id ?? "";
         const isDraft =
           !!draftConversation && activeConversationId === draftConversation._id;
         const targetKey = activeConversationId;
+        const localMedia = buildLocalMedia(files);
         const optimisticMsg = targetKey
-          ? createTempMessage(targetKey, userId, content, mediaUrls)
+          ? createTempMessage(targetKey, userId, content, localMedia, replyTo)
           : null;
         const prevConversations = conversations;
 
@@ -239,7 +388,9 @@ export const useChatStore = create<ChatState>()(
               recipientId,
               content,
               isDraft ? undefined : (activeConversationId ?? undefined),
-              mediaUrls,
+              files,
+              replyTo?.messageId,
+              optimisticMsg?._id,
             ),
             userId,
           );
@@ -289,15 +440,19 @@ export const useChatStore = create<ChatState>()(
           }
           console.error("Lỗi xảy ra khi gửi tin nhắn trực tiếp:", error);
           throw error;
+        } finally {
+          revokeLocalMedia(localMedia);
         }
       },
-      sendGroupMessage: async (conversationId, content, mediaUrls) => {
+      sendGroupMessage: async (conversationId, content, files, replyTo) => {
         const userId = useAuthStore.getState().user?._id ?? "";
+        const localMedia = buildLocalMedia(files);
         const optimisticMsg = createTempMessage(
           conversationId,
           userId,
           content,
-          mediaUrls,
+          localMedia,
+          replyTo,
         );
         const prevConversations = get().conversations;
 
@@ -308,7 +463,9 @@ export const useChatStore = create<ChatState>()(
             await chatService.sendGroupMessage(
               conversationId,
               content,
-              mediaUrls,
+              files,
+              replyTo?.messageId,
+              optimisticMsg._id,
             ),
             userId,
           );
@@ -333,6 +490,288 @@ export const useChatStore = create<ChatState>()(
           );
           console.error("Lỗi xảy ra khi gửi tin nhắn nhóm:", error);
           throw error;
+        } finally {
+          revokeLocalMedia(localMedia);
+        }
+      },
+      reactMessage: async (conversationId, messageId, reaction) => {
+        const userId = useAuthStore.getState().user?._id;
+        if (!userId || messageId.startsWith("temp-")) return;
+
+        const bucket = get().messages[conversationId];
+        const target = bucket?.items.find((m) => m._id === messageId);
+        if (!target || target.messageType === "system") return;
+
+        const currentReactions = target.reactions ?? [];
+        const prevMine =
+          currentReactions.find((r) => r.userId === userId)?.type ?? null;
+        const nextReaction =
+          reaction !== null && prevMine === reaction ? null : reaction;
+
+        if (!msgReactBaseline[messageId]) {
+          msgReactBaseline[messageId] = currentReactions;
+        }
+        const seq = (msgReactSeq[messageId] ?? 0) + 1;
+        msgReactSeq[messageId] = seq;
+
+        // Optimistic update
+        set((state) => {
+          const prevBucket = state.messages[conversationId];
+          if (!prevBucket) return state;
+          return {
+            messages: {
+              ...state.messages,
+              [conversationId]: {
+                ...prevBucket,
+                items: prevBucket.items.map((m) =>
+                  m._id === messageId
+                    ? {
+                        ...m,
+                        reactions: applyOptimisticMsgReaction(
+                          m.reactions ?? [],
+                          userId,
+                          nextReaction,
+                        ),
+                      }
+                    : m,
+                ),
+              },
+            },
+          };
+        });
+
+        try {
+          const res = await chatService.reactMessage(messageId, nextReaction);
+          if (msgReactSeq[messageId] !== seq) return;
+          delete msgReactBaseline[messageId];
+          get().updateMessageReactions(res);
+        } catch {
+          if (msgReactSeq[messageId] !== seq) return;
+          const base = msgReactBaseline[messageId];
+          delete msgReactBaseline[messageId];
+          if (base) {
+            get().updateMessageReactions({
+              conversationId,
+              messageId,
+              reactions: base,
+            });
+          }
+          toast.error("Không thể cập nhật cảm xúc. Vui lòng thử lại.");
+        }
+      },
+      updateMessageReactions: ({ conversationId, messageId, reactions }) => {
+        // Defer socket updates while a newer local optimistic click is in flight
+        if (msgReactBaseline[messageId]) return;
+        const normalized = normalizeReactions(reactions);
+        set((state) => {
+          const prevBucket = state.messages[conversationId];
+          if (!prevBucket) return state;
+          return {
+            messages: {
+              ...state.messages,
+              [conversationId]: {
+                ...prevBucket,
+                items: prevBucket.items.map((m) =>
+                  m._id === messageId ? { ...m, reactions: normalized } : m,
+                ),
+              },
+            },
+          };
+        });
+      },
+      applyMessageEdited: ({ conversationId, messageId, content, editedAt }) => {
+        set((state) => {
+          const prevBucket = state.messages[conversationId];
+          const nextMessages = prevBucket
+            ? {
+                ...state.messages,
+                [conversationId]: {
+                  ...prevBucket,
+                  items: prevBucket.items.map((m) =>
+                    m._id === messageId ? { ...m, content, editedAt } : m,
+                  ),
+                },
+              }
+            : state.messages;
+          return {
+            messages: nextMessages,
+            conversations: state.conversations.map((c) =>
+              c._id === conversationId && c.lastMessage?._id === messageId
+                ? { ...c, lastMessage: { ...c.lastMessage, content } }
+                : c,
+            ),
+          };
+        });
+      },
+      applyMessageRecalled: ({ conversationId, messageId, recalledAt }) => {
+        set((state) => {
+          const prevBucket = state.messages[conversationId];
+          const nextMessages = prevBucket
+            ? {
+                ...state.messages,
+                [conversationId]: {
+                  ...prevBucket,
+                  items: prevBucket.items.map((m) => {
+                    if (m._id === messageId) {
+                      return {
+                        ...m,
+                        content: "",
+                        mediaUrls: [],
+                        media: [],
+                        reactions: [],
+                        replyTo: null,
+                        recalledAt,
+                      };
+                    }
+                    if (m.replyTo?.messageId === messageId) {
+                      return {
+                        ...m,
+                        replyTo: {
+                          ...m.replyTo,
+                          content: "Tin nhắn đã được thu hồi",
+                        },
+                      };
+                    }
+                    return m;
+                  }),
+                },
+              }
+            : state.messages;
+          return {
+            messages: nextMessages,
+            replyingTo:
+              state.replyingTo?._id === messageId ? null : state.replyingTo,
+            conversations: state.conversations.map((c) =>
+              c._id === conversationId && c.lastMessage?._id === messageId
+                ? {
+                    ...c,
+                    lastMessage: {
+                      ...c.lastMessage,
+                      content: "Tin nhắn đã được thu hồi",
+                    },
+                  }
+                : c,
+            ),
+          };
+        });
+      },
+      applyMessageDeletedForMe: ({
+        conversationId,
+        messageId,
+        nextLastMessage,
+      }) => {
+        set((state) => {
+          const prevBucket = state.messages[conversationId];
+          const nextItems = prevBucket
+            ? prevBucket.items.filter((m) => m._id !== messageId)
+            : [];
+          const nextMessages = prevBucket
+            ? {
+                ...state.messages,
+                [conversationId]: { ...prevBucket, items: nextItems },
+              }
+            : state.messages;
+
+          return {
+            messages: nextMessages,
+            replyingTo:
+              state.replyingTo?._id === messageId ? null : state.replyingTo,
+            conversations: state.conversations.map((c) => {
+              if (c._id !== conversationId || c.lastMessage?._id !== messageId) {
+                return c;
+              }
+              if (nextLastMessage !== undefined) {
+                return { ...c, lastMessage: nextLastMessage };
+              }
+              const fallback = nextItems[nextItems.length - 1];
+              return {
+                ...c,
+                lastMessage: fallback
+                  ? {
+                      _id: fallback._id,
+                      content: fallback.recalledAt
+                        ? "Tin nhắn đã được thu hồi"
+                        : fallback.content,
+                      messageType: fallback.messageType,
+                      createdAt: fallback.createdAt,
+                      senderId: { _id: fallback.senderId },
+                    }
+                  : null,
+              };
+            }),
+          };
+        });
+      },
+      editMessage: async (conversationId, messageId, content) => {
+        const trimmed = content.trim();
+        if (!trimmed || messageId.startsWith("temp-")) return;
+        const target = get().messages[conversationId]?.items.find(
+          (m) => m._id === messageId,
+        );
+        if (!target || target.recalledAt || trimmed === target.content) return;
+
+        const prevContent = target.content;
+        const prevEditedAt = target.editedAt ?? null;
+        get().applyMessageEdited({
+          conversationId,
+          messageId,
+          content: trimmed,
+          editedAt: new Date().toISOString(),
+        });
+
+        try {
+          const res = await chatService.editMessage(messageId, trimmed);
+          get().applyMessageEdited(res);
+        } catch {
+          get().applyMessageEdited({
+            conversationId,
+            messageId,
+            content: prevContent ?? "",
+            editedAt: prevEditedAt,
+          });
+          toast.error("Không thể chỉnh sửa tin nhắn. Vui lòng thử lại.");
+        }
+      },
+      recallMessage: async (conversationId, messageId, scope) => {
+        if (messageId.startsWith("temp-")) return;
+        const prevBucket = get().messages[conversationId];
+        const prevConversations = get().conversations;
+        const target = prevBucket?.items.find((m) => m._id === messageId);
+        if (!target) return;
+
+        if (scope === "me") {
+          get().applyMessageDeletedForMe({ conversationId, messageId });
+        } else {
+          get().applyMessageRecalled({
+            conversationId,
+            messageId,
+            recalledAt: new Date().toISOString(),
+          });
+        }
+
+        try {
+          const res = await chatService.recallMessage(messageId, scope);
+          if (scope === "me") {
+            get().applyMessageDeletedForMe({
+              conversationId,
+              messageId,
+              nextLastMessage: res.nextLastMessage,
+            });
+          } else if (res.recalledAt) {
+            get().applyMessageRecalled({
+              conversationId,
+              messageId,
+              recalledAt: res.recalledAt,
+            });
+          }
+        } catch {
+          set((state) => ({
+            messages: prevBucket
+              ? { ...state.messages, [conversationId]: prevBucket }
+              : state.messages,
+            conversations: prevConversations,
+          }));
+          toast.error("Không thể thu hồi tin nhắn. Vui lòng thử lại.");
         }
       },
       addMessage: ({ message, conversation, unreadCounts }) => {
@@ -387,7 +826,11 @@ export const useChatStore = create<ChatState>()(
         if (!exists && !hasFullConvo) {
           get().fetchConversations();
         }
-        if (convoId === activeConversationId && !normalized.isOwn) {
+        const isViewingChat =
+          typeof window !== "undefined" &&
+          (window.location.pathname.startsWith("/chat") ||
+            (get().dockOpen && !get().dockMinimized));
+        if (convoId === activeConversationId && !normalized.isOwn && isViewingChat) {
           get().markAsRead(convoId);
         }
       },

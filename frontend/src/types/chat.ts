@@ -1,3 +1,5 @@
+import type { ReactionType } from "@/lib/utils";
+
 export interface Participant {
   _id: string;
   username?: string;
@@ -50,14 +52,39 @@ export interface ConversationResponse {
   conversations: Conversation[];
 }
 
+export interface MessageReaction {
+  userId: string;
+  type: ReactionType;
+}
+
+export interface MessageMediaItem {
+  url: string;
+  type: "image" | "video";
+  publicId?: string;
+}
+
+export interface MessageReply {
+  messageId: string;
+  senderId: string;
+  senderName: string;
+  content: string;
+  messageType?: "text" | "image" | "video" | "system";
+}
+
 export interface Message {
   _id: string;
   clientKey?: string;
+  clientMessageId?: string;
   conversationId: string;
   senderId: string;
   content: string | null;
   messageType?: "text" | "image" | "video" | "system";
   mediaUrls?: string[];
+  media?: MessageMediaItem[];
+  replyTo?: MessageReply | null;
+  reactions?: MessageReaction[];
+  editedAt?: string | null;
+  recalledAt?: string | null;
   updatedAt?: string | null;
   createdAt: string;
   isOwn?: boolean;

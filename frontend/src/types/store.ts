@@ -1,5 +1,13 @@
 import type { Socket } from "socket.io-client";
-import type { Conversation, LastMessage, Message, SeenUser } from "./chat";
+import type { ReactionType } from "@/lib/utils";
+import type {
+  Conversation,
+  LastMessage,
+  Message,
+  MessageReaction,
+  MessageReply,
+  SeenUser,
+} from "./chat";
 import type { User } from "./user";
 
 export interface AuthState {
@@ -36,25 +44,76 @@ export interface ChatState {
   >;
   activeConversationId: string | null;
   draftConversation: Conversation | null;
+  replyingTo: Message | null;
+  dockOpen: boolean;
+  dockMinimized: boolean;
   convoLoading: boolean;
   messageLoading: boolean;
   reset: () => void;
 
   setActiveConversation: (id: string | null) => void;
   setDraftConversation: (convo: Conversation | null) => void;
+  setReplyingTo: (message: Message | null) => void;
+  openChatDock: (convo?: Conversation) => boolean;
+  openDirectChat: (target: {
+    _id: string;
+    username?: string;
+    fullName: string;
+    avatarUrl?: string | null;
+  }) => boolean;
+  closeChatDock: () => void;
+  setDockMinimized: (minimized: boolean) => void;
   selectConversation: (convo: Conversation) => Promise<void>;
   fetchConversations: () => Promise<void>;
   fetchMessages: (conversationId?: string) => Promise<void>;
   sendDirectMessage: (
     recipientId: string,
     content: string,
-    mediaUrls?: string[],
+    files?: File[],
+    replyTo?: MessageReply | null,
   ) => Promise<void>;
   sendGroupMessage: (
     conversationId: string,
     content: string,
-    mediaUrls?: string[],
+    files?: File[],
+    replyTo?: MessageReply | null,
   ) => Promise<void>;
+  reactMessage: (
+    conversationId: string,
+    messageId: string,
+    reaction: ReactionType | null,
+  ) => Promise<void>;
+  editMessage: (
+    conversationId: string,
+    messageId: string,
+    content: string,
+  ) => Promise<void>;
+  recallMessage: (
+    conversationId: string,
+    messageId: string,
+    scope: "me" | "everyone",
+  ) => Promise<void>;
+  updateMessageReactions: (payload: {
+    conversationId: string;
+    messageId: string;
+    reactions: MessageReaction[];
+  }) => void;
+  applyMessageEdited: (payload: {
+    conversationId: string;
+    messageId: string;
+    content: string;
+    editedAt: string | null;
+  }) => void;
+  applyMessageRecalled: (payload: {
+    conversationId: string;
+    messageId: string;
+    recalledAt: string;
+  }) => void;
+  applyMessageDeletedForMe: (payload: {
+    conversationId: string;
+    messageId: string;
+    nextLastMessage?: LastMessage | null;
+  }) => void;
   addMessage: (payload: {
     message: Message;
     conversation: Partial<Conversation> & {

@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import axios from "axios";
 import { Check, Search, UserMinus, UserPlus, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import { useAuthStore } from "@/stores/useAuthStore";
@@ -40,15 +41,15 @@ const CreateGroupModal = ({
   const copy = isAddMode
     ? {
         title: "Quản lý thành viên",
-        desc: "Xem danh sách thành viên hiện tại hoặc thêm bạn bè vào nhóm.",
-        submit: "Thêm thành viên",
-        loading: "Đang thêm...",
-        error: "Không thể thêm thành viên. Vui lòng thử lại!",
+        desc: "Xem danh sách thành viên hiện tại hoặc gửi lời mời bạn bè tham gia nhóm.",
+        submit: "Gửi lời mời",
+        loading: "Đang gửi...",
+        error: "Không thể gửi lời mời vào nhóm. Vui lòng thử lại!",
       }
     : {
         title: "Tạo nhóm trò chuyện",
-        desc: "Đặt tên nhóm và chọn những người bạn muốn trò chuyện cùng.",
-        submit: "Tạo nhóm",
+        desc: "Đặt tên nhóm và chọn bạn bè để gửi lời mời tham gia nhóm.",
+        submit: "Tạo nhóm & mời",
         loading: "Đang tạo...",
         error: "Không thể tạo nhóm. Vui lòng thử lại!",
       };
@@ -112,14 +113,19 @@ const CreateGroupModal = ({
     try {
       if (targetGroup) {
         await addGroupMembers(targetGroup._id, selectedIds);
-        toast.success(`Đã thêm ${selectedIds.length} thành viên vào nhóm`);
+        toast.success(`Đã gửi lời mời vào nhóm tới ${selectedIds.length} bạn bè`);
       } else {
         await createConversation("group", trimmedName, selectedIds);
-        toast.success(`Đã tạo nhóm "${trimmedName}"`);
+        toast.success(
+          `Đã tạo nhóm "${trimmedName}" và gửi lời mời tới ${selectedIds.length} bạn bè`,
+        );
       }
       resetAndClose();
-    } catch {
-      toast.error(copy.error);
+    } catch (err) {
+      const serverMsg = axios.isAxiosError(err)
+        ? err.response?.data?.message
+        : undefined;
+      toast.error(typeof serverMsg === "string" ? serverMsg : copy.error);
     } finally {
       setSubmitting(false);
     }
@@ -229,7 +235,7 @@ const CreateGroupModal = ({
                 </div>
                 <div className="border-t border-border pt-2">
                   <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    Thêm bạn bè
+                    Mời bạn bè vào nhóm
                   </p>
                 </div>
               </div>
