@@ -11,12 +11,10 @@ import {
   UserX,
   X,
 } from "lucide-react";
-import { useAuthStore } from "@/stores/useAuthStore";
 import { useChatStore } from "@/stores/useChatStore";
 import { useFriendStore } from "@/stores/useFriendStore";
 import { useSocketStore } from "@/stores/useSocketStore";
 import type { FriendUser } from "@/types/friend";
-import type { Conversation } from "@/types/chat";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -64,10 +62,8 @@ const FriendPage = () => {
   const [unfriendTarget, setUnfriendTarget] = useState<FriendUser | null>(null);
   const navigate = useNavigate();
 
-  const currentUser = useAuthStore((s) => s.user);
   const onlineUsers = useSocketStore((s) => s.onlineUsers);
-  const conversations = useChatStore((s) => s.conversations);
-  const selectConversation = useChatStore((s) => s.selectConversation);
+  const openDirectChat = useChatStore((s) => s.openDirectChat);
 
   const {
     friends,
@@ -115,44 +111,9 @@ const FriendPage = () => {
   );
 
   const handleOpenChat = (friend: FriendUser) => {
-    if (!currentUser) return;
-    const existing = conversations.find(
-      (c) =>
-        c.type === "direct" &&
-        c.participants.some((p) => p._id === friend._id),
-    );
-    if (existing) {
-      selectConversation(existing);
-    } else {
-      const draft: Conversation = {
-        _id: `draft-${friend._id}`,
-        type: "direct",
-        participants: [
-          {
-            _id: currentUser._id,
-            username: currentUser.username,
-            fullName: currentUser.fullName,
-            avatarUrl: currentUser.avatarUrl ?? null,
-            joinedAt: "",
-          },
-          {
-            _id: friend._id,
-            username: friend.username,
-            fullName: friend.fullName,
-            avatarUrl: friend.avatarUrl ?? null,
-            joinedAt: "",
-          },
-        ],
-        seenBy: [],
-        lastMessage: null,
-        unreadCounts: {},
-        createdAt: "",
-        updatedAt: "",
-        isplaceholder: true,
-      };
-      selectConversation(draft);
+    if (!openDirectChat(friend)) {
+      navigate("/chat");
     }
-    navigate("/chat");
   };
 
   const runAction = async (id: string, fn: () => Promise<void>) => {

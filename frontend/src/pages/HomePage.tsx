@@ -7,12 +7,10 @@ import {
   UserPlus,
   Users,
 } from "lucide-react";
-import { useAuthStore } from "@/stores/useAuthStore";
 import { useChatStore } from "@/stores/useChatStore";
 import { useFriendStore } from "@/stores/useFriendStore";
 import { usePostStore } from "@/stores/usePostStore";
 import { useSocketStore } from "@/stores/useSocketStore";
-import type { Conversation } from "@/types/chat";
 import type { FriendUser } from "@/types/friend";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -42,27 +40,24 @@ const PostCardSkeleton = () => (
 
 const HomePage = () => {
   const navigate = useNavigate();
-  const currentUser = useAuthStore((s) => s.user);
-  const {
-    posts,
-    hasMore,
-    loading,
-    loadingMore,
-    error,
-    fetchPosts,
-    fetchMorePosts,
-  } = usePostStore();
+  const posts = usePostStore((s) => s.posts);
+  const hasMore = usePostStore((s) => s.hasMore);
+  const loading = usePostStore((s) => s.loading);
+  const loadingMore = usePostStore((s) => s.loadingMore);
+  const error = usePostStore((s) => s.error);
+  const focusTarget = usePostStore((s) => s.focusTarget);
+  const fetchPosts = usePostStore((s) => s.fetchPosts);
+  const fetchMorePosts = usePostStore((s) => s.fetchMorePosts);
+  const ensurePostLoaded = usePostStore((s) => s.ensurePostLoaded);
+  const setFocusTarget = usePostStore((s) => s.setFocusTarget);
 
-  const {
-    friends,
-    suggestions,
-    fetchFriends,
-    fetchSuggestions,
-    sendRequest,
-  } = useFriendStore();
+  const friends = useFriendStore((s) => s.friends);
+  const suggestions = useFriendStore((s) => s.suggestions);
+  const fetchFriends = useFriendStore((s) => s.fetchFriends);
+  const fetchSuggestions = useFriendStore((s) => s.fetchSuggestions);
+  const sendRequest = useFriendStore((s) => s.sendRequest);
   const onlineUsers = useSocketStore((s) => s.onlineUsers);
-  const conversations = useChatStore((s) => s.conversations);
-  const selectConversation = useChatStore((s) => s.selectConversation);
+  const openDirectChat = useChatStore((s) => s.openDirectChat);
 
   const loadMoreRef = useRef<HTMLDivElement>(null);
 
@@ -89,50 +84,55 @@ const HomePage = () => {
     return () => observer.disconnect();
   }, [hasMore, fetchMorePosts]);
 
+  useEffect(() => {
+    if (!focusTarget || loading) return;
+    let cancelled = false;
+
+    const alreadyLoaded = usePostStore
+      .getState()
+      .posts.some((p) => p._id === focusTarget.postId);
+
+    if (alreadyLoaded) {
+      requestAnimationFrame(() => {
+        document
+          .getElementById(`post-${focusTarget.postId}`)
+          ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      });
+      if (!focusTarget.openComments) setFocusTarget(null);
+      return;
+    }
+
+    void (async () => {
+      const targetPost = await ensurePostLoaded(focusTarget.postId);
+      if (cancelled) return;
+      if (!targetPost) {
+        setFocusTarget(null);
+        return;
+      }
+      requestAnimationFrame(() => {
+        document
+          .getElementById(`post-${focusTarget.postId}`)
+          ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      });
+      if (!focusTarget.openComments) {
+        setFocusTarget(null);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [focusTarget, loading, ensurePostLoaded, setFocusTarget]);
+
   const onlineFriends = useMemo(
     () => friends.filter((f) => onlineUsers.includes(f._id)),
     [friends, onlineUsers],
   );
 
   const handleQuickChat = (friend: FriendUser) => {
-    if (!currentUser) return;
-    const existing = conversations.find(
-      (c) =>
-        c.type === "direct" &&
-        c.participants.some((p) => p._id === friend._id),
-    );
-    if (existing) {
-      selectConversation(existing);
-    } else {
-      const draft: Conversation = {
-        _id: `draft-${friend._id}`,
-        type: "direct",
-        participants: [
-          {
-            _id: currentUser._id,
-            username: currentUser.username,
-            fullName: currentUser.fullName,
-            avatarUrl: currentUser.avatarUrl ?? null,
-            joinedAt: "",
-          },
-          {
-            _id: friend._id,
-            username: friend.username,
-            fullName: friend.fullName,
-            avatarUrl: friend.avatarUrl ?? null,
-            joinedAt: "",
-          },
-        ],
-        seenBy: [],
-        lastMessage: null,
-        unreadCounts: {},
-        createdAt: "",
-        updatedAt: "",
-        isplaceholder: true,
-      };
-      selectConversation(draft);
+    if (!openDirectChat(friend)) {
+      navigate("/chat");
     }
-    navigate("/chat");
   };
 
   return (
