@@ -9,6 +9,7 @@ import friendRoute from "./routes/friendRoute.js";
 import messageRoute from "./routes/messageRoute.js";
 import conversationRoute from "./routes/conversationRoute.js";
 import postRoute from "./routes/postRoute.js";
+import notificationRoute from "./routes/notificationRoute.js";
 import { protectedRoute } from "./middlewares/authMiddleware.js";
 import { errorHandler, notFound } from "./middlewares/errorHandler.js";
 import { createRateLimit } from "./middlewares/rateLimit.js";
@@ -89,6 +90,7 @@ app.use("/api/friends", protectedRoute, friendRoute);
 app.use("/api/messages", protectedRoute, messageRoute);
 app.use("/api/conversations", protectedRoute, conversationRoute);
 app.use("/api/posts", protectedRoute, postRoute);
+app.use("/api/notifications", protectedRoute, notificationRoute);
 
 // Must be registered after all routes
 app.use(notFound);

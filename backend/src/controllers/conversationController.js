@@ -1,29 +1,32 @@
 import mongoose from "mongoose";
 import Conversation from "../models/Conversation.js";
 import Message from "../models/Message.js";
+import Notification from "../models/Notification.js";
 import User from "../models/User.js";
 import { io, refreshUserPresence } from "../socket/index.js";
 import { findOrCreateDirectConversation } from "../utils/messageHelper.js";
 import { isValidObjectIdString } from "../utils/friendHelper.js";
 import { buildCursor, parseCursorFilter } from "../utils/pagination.js";
+import { notifyUser } from "../utils/notificationHelper.js";
 import { MAX_GROUP_MEMBERS } from "../middlewares/friendMiddleware.js";
 
 const MAX_GROUP_NAME_LENGTH = 100;
 
-const CONVO_POPULATE = [
+export const CONVO_POPULATE = [
   { path: "participants.userId", select: "username fullName avatarUrl" },
   { path: "seenBy", select: "username fullName avatarUrl" },
   { path: "lastMessage.senderId", select: "username fullName avatarUrl" },
 ];
 
-const formatConversation = (convo) => {
+export const formatConversation = (convo) => {
   const obj =
     typeof convo.toObject === "function"
       ? convo.toObject({ flattenMaps: true })
       : convo;
 
   const participants = (obj.participants || []).map((p) => {
-    const populated = p.userId && typeof p.userId === "object" && "_id" in p.userId;
+    const populated =
+      p.userId && typeof p.userId === "object" && "username" in p.userId;
     return {
       _id: populated ? p.userId._id : p.userId,
       username: populated ? p.userId.username : "deleted",
@@ -57,7 +60,7 @@ const populateFormatAndEmit = async (conversation) => {
   return { formatted, participantIds };
 };
 
-const saveWithSystemMessage = async (conversationId, senderId, content) => {
+export const saveWithSystemMessage = async (conversationId, senderId, content) => {
   const systemMessage = await Message.create({
     conversationId,
     senderId,
@@ -141,23 +144,39 @@ export const createConversation = async (req, res) => {
     }
   }
 
+  const trimmedGroupName = type === "group" ? name.trim() : "";
+
   const conversation =
     type === "direct"
       ? await findOrCreateDirectConversation(userId, uniqueMemberIds[0])
       : await Conversation.create({
           type: "group",
-          participants: [
-            { userId },
-            ...uniqueMemberIds.map((id) => ({ userId: id })),
-          ],
-          group: { name: name.trim(), createdBy: userId },
+          participants: [{ userId }],
+          group: { name: trimmedGroupName, createdBy: userId },
           lastMessageAt: new Date(),
         });
 
   const { formatted, participantIds } = await populateFormatAndEmit(conversation);
   refreshUserPresence(participantIds);
 
-  return res.status(201).json({ conversation: formatted });
+  let invitedCount = 0;
+  if (type === "group") {
+    const invites = await Promise.all(
+      uniqueMemberIds.map((memberId) =>
+        notifyUser({
+          recipientId: memberId,
+          actor: req.user,
+          type: "group_invite",
+          conversationId: conversation._id,
+          preview: trimmedGroupName,
+          status: "pending",
+        }),
+      ),
+    );
+    invitedCount = invites.filter(Boolean).length;
+  }
+
+  return res.status(201).json({ conversation: formatted, invitedCount });
 };
 
 export const getConversation = async (req, res) => {
@@ -169,6 +188,50 @@ export const getConversation = async (req, res) => {
     .populate(CONVO_POPULATE);
 
   const formatted = conversations.map(formatConversation);
+
+  // Replace sidebar lastMessage if the viewer recalled that message for themselves
+  const lastMsgIds = formatted
+    .map((c) => c.lastMessage?._id)
+    .filter(Boolean);
+  if (lastMsgIds.length > 0) {
+    const hiddenLast = await Message.find({
+      _id: { $in: lastMsgIds },
+      deletedFor: userId,
+    })
+      .select("_id conversationId")
+      .lean();
+
+    if (hiddenLast.length > 0) {
+      const hiddenConvoIds = new Set(
+        hiddenLast.map((m) => m.conversationId.toString()),
+      );
+      await Promise.all(
+        formatted.map(async (c) => {
+          if (!hiddenConvoIds.has(c._id.toString())) return;
+          const fallback = await Message.findOne({
+            conversationId: c._id,
+            deletedFor: { $ne: userId },
+          })
+            .sort({ createdAt: -1, _id: -1 })
+            .select("_id content senderId messageType createdAt recalledAt")
+            .populate("senderId", "username fullName avatarUrl")
+            .lean();
+          c.lastMessage = fallback
+            ? {
+                _id: fallback._id,
+                content: fallback.recalledAt
+                  ? "Tin nhắn đã được thu hồi"
+                  : fallback.content,
+                senderId: fallback.senderId ?? null,
+                messageType: fallback.messageType || "text",
+                createdAt: fallback.createdAt,
+              }
+            : null;
+        }),
+      );
+    }
+  }
+
   return res.status(200).json({ conversations: formatted });
 };
 
@@ -204,7 +267,7 @@ export const getMessages = async (req, res) => {
   }
 
   const parsedLimit = Math.min(Math.max(Number(limit) || 50, 1), 100);
-  const query = { conversationId };
+  const query = { conversationId, deletedFor: { $ne: userId } };
 
   if (cursor) {
     const cursorFilter = parseCursorFilter(cursor);
@@ -215,6 +278,7 @@ export const getMessages = async (req, res) => {
   }
 
   let messages = await Message.find(query)
+    .select("-deletedFor")
     .sort({ createdAt: -1, _id: -1 })
     .limit(parsedLimit + 1)
     .lean();
@@ -327,9 +391,9 @@ export const addGroupMembers = async (req, res) => {
       .json({ message: "Danh sách thành viên là bắt buộc" });
   }
 
-  const conversation = await Conversation.findById(conversationId)
-    .select("type participants.userId")
-    .lean();
+  const conversation = await Conversation.findById(conversationId).populate(
+    CONVO_POPULATE,
+  );
 
   if (!conversation || conversation.type !== "group") {
     return res
@@ -338,7 +402,7 @@ export const addGroupMembers = async (req, res) => {
   }
 
   const existingIds = new Set(
-    conversation.participants.map((p) => p.userId.toString()),
+    conversation.participants.map((p) => (p.userId?._id ?? p.userId).toString()),
   );
 
   if (!existingIds.has(userId.toString())) {
@@ -363,65 +427,30 @@ export const addGroupMembers = async (req, res) => {
     });
   }
 
-  const now = new Date();
-  const newParticipants = newIds.map((id) => ({
-    userId: new mongoose.Types.ObjectId(id),
-    joinedAt: now,
-  }));
+  const invites = await Promise.all(
+    newIds.map((memberId) =>
+      notifyUser({
+        recipientId: memberId,
+        actor: req.user,
+        type: "group_invite",
+        conversationId: conversation._id,
+        preview: conversation.group?.name || "",
+        status: "pending",
+      }),
+    ),
+  );
+  const invitedCount = invites.filter(Boolean).length;
 
-  // Atomic pipeline update prevents lost updates and duplicates under concurrent adds
-  const updated = await Conversation.findOneAndUpdate(
-    {
-      _id: conversationId,
-      type: "group",
-      "participants.userId": userId,
-    },
-    [
-      {
-        $set: {
-          participants: {
-            $concatArrays: [
-              "$participants",
-              {
-                $filter: {
-                  input: newParticipants,
-                  as: "np",
-                  cond: {
-                    $not: { $in: ["$$np.userId", "$participants.userId"] },
-                  },
-                },
-              },
-            ],
-          },
-        },
-      },
-    ],
-    { new: true },
-  ).lean();
-
-  if (!updated) {
-    return res
-      .status(404)
-      .json({ message: "Không tìm thấy nhóm trò chuyện" });
+  if (invitedCount === 0) {
+    return res.status(409).json({
+      message: "Đã gửi lời mời vào nhóm cho các thành viên này trước đó",
+    });
   }
 
-  const addedUsers = await User.find({ _id: { $in: newIds } })
-    .select("fullName")
-    .lean();
-  const addedNames =
-    addedUsers.map((u) => u.fullName).join(", ") || "thành viên mới";
-
-  const formatted = await saveWithSystemMessage(
-    conversationId,
-    userId,
-    `${req.user.fullName} đã thêm ${addedNames} vào nhóm`,
-  );
-
-  refreshUserPresence(
-    (updated.participants || []).map((p) => p.userId.toString()),
-  );
-
-  return res.status(200).json({ conversation: formatted });
+  return res.status(200).json({
+    conversation: formatConversation(conversation),
+    invitedCount,
+  });
 };
 
 export const removeGroupMember = async (req, res) => {
@@ -436,7 +465,7 @@ export const removeGroupMember = async (req, res) => {
   }
 
   const conversation = await Conversation.findById(conversationId)
-    .select("type group.createdBy participants.userId")
+    .select("type group.name group.createdBy participants.userId")
     .lean();
 
   if (!conversation || conversation.type !== "group") {
@@ -504,7 +533,14 @@ export const removeGroupMember = async (req, res) => {
       participants: { $size: 0 },
     });
     if (deleted.deletedCount > 0) {
-      await Message.deleteMany({ conversationId });
+      await Promise.all([
+        Message.deleteMany({ conversationId }),
+        Notification.deleteMany({
+          conversationId,
+          type: "group_invite",
+          status: "pending",
+        }),
+      ]);
     }
     io.to(memberId).emit("conversation-removed", { conversationId });
     return res.status(200).json({ conversation: null });
@@ -530,6 +566,15 @@ export const removeGroupMember = async (req, res) => {
   );
 
   io.to(memberId).emit("conversation-removed", { conversationId });
+  if (!isSelf) {
+    notifyUser({
+      recipientId: memberId,
+      actor: req.user,
+      type: "group_removed",
+      conversationId,
+      preview: conversation.group?.name || "",
+    }).catch(() => {});
+  }
   refreshUserPresence([
     memberId,
     ...updated.participants.map((p) => p.userId.toString()),

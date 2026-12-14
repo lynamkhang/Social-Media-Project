@@ -4,6 +4,7 @@ import User from "../models/User.js";
 import FriendRequest from "../models/FriendRequest.js";
 import { isValidObjectIdString, toPair } from "../utils/friendHelper.js";
 import { io, refreshUserPresence } from "../socket/index.js";
+import { notifyUser } from "../utils/notificationHelper.js";
 
 const MAX_REQUEST_MESSAGE_LENGTH = 300;
 
@@ -129,6 +130,11 @@ export const acceptFriendRequest = async (req, res) => {
   const pairIds = [userId.toString(), request.from.toString()];
   io.to(pairIds).emit("friends-updated");
   refreshUserPresence(pairIds);
+  notifyUser({
+    recipientId: request.from,
+    actor: req.user,
+    type: "friend_accepted",
+  }).catch(() => {});
 
   return res.status(200).json({
     message: "Chấp nhận lời mời kết bạn thành công",
