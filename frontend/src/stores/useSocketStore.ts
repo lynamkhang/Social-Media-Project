@@ -4,6 +4,7 @@ import { refreshAccessToken } from "@/lib/axios";
 import { useAuthStore } from "./useAuthStore";
 import { useChatStore } from "./useChatStore";
 import { useFriendStore } from "./useFriendStore";
+import { useNotificationStore } from "./useNotificationStore";
 import type { SocketState } from "@/types/store";
 
 const baseURL = import.meta.env.VITE_SOCKET_URL || window.location.origin;
@@ -42,6 +43,30 @@ export const useSocketStore = create<SocketState>((set, get) => ({
       useChatStore.getState().addMessage(payload);
     });
 
+    socket.on("message-reacted", (payload) => {
+      if (payload?.conversationId && payload?.messageId) {
+        useChatStore.getState().updateMessageReactions(payload);
+      }
+    });
+
+    socket.on("message-updated", (payload) => {
+      if (payload?.conversationId && payload?.messageId) {
+        useChatStore.getState().applyMessageEdited(payload);
+      }
+    });
+
+    socket.on("message-recalled", (payload) => {
+      if (payload?.conversationId && payload?.messageId) {
+        useChatStore.getState().applyMessageRecalled(payload);
+      }
+    });
+
+    socket.on("message-deleted-for-me", (payload) => {
+      if (payload?.conversationId && payload?.messageId) {
+        useChatStore.getState().applyMessageDeletedForMe(payload);
+      }
+    });
+
     socket.on("read-message", (payload) => {
       useChatStore.getState().updateConversationSeen(payload);
     });
@@ -60,6 +85,25 @@ export const useSocketStore = create<SocketState>((set, get) => ({
 
     socket.on("friends-updated", () => {
       useFriendStore.getState().fetchFriends();
+      useFriendStore.getState().fetchRequests();
+    });
+
+    socket.on("friend-request-received", ({ request }) => {
+      if (request) {
+        useFriendStore.getState().receiveRequest(request);
+      }
+    });
+
+    socket.on("friend-request-declined", ({ requestId }) => {
+      if (requestId) {
+        useFriendStore.getState().removeRequest(requestId);
+      }
+    });
+
+    socket.on("notification:new", ({ notification }) => {
+      if (notification) {
+        useNotificationStore.getState().addNotification(notification);
+      }
     });
   },
   disconnectSocket: () => {

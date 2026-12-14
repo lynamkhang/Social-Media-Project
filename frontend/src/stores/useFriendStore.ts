@@ -118,4 +118,22 @@ export const useFriendStore = create<FriendState>((set, get) => ({
       toast.error("Hủy kết bạn thất bại");
     }
   },
+
+  receiveRequest: (request) => {
+    set((state) => {
+      if (state.receivedRequests.some((r) => r._id === request._id)) {
+        return state;
+      }
+      return {
+        receivedRequests: [request, ...state.receivedRequests],
+      };
+    });
+  },
+
+  removeRequest: (requestId) => {
+    set((state) => ({
+      sentRequests: state.sentRequests.filter((r) => r._id !== requestId),
+      receivedRequests: state.receivedRequests.filter((r) => r._id !== requestId),
+    }));
+  },
 }));
