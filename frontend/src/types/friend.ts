@@ -23,6 +23,9 @@ export interface FriendState {
   sentRequests: FriendRequestItem[];
   suggestions: FriendSuggestion[];
   loading: boolean;
+  friendsLoading: boolean;
+  requestsLoading: boolean;
+  suggestionsLoading: boolean;
 
   fetchFriends: () => Promise<void>;
   fetchRequests: () => Promise<void>;

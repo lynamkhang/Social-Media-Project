@@ -9,43 +9,55 @@ export const useFriendStore = create<FriendState>((set, get) => ({
   sentRequests: [],
   suggestions: [],
   loading: false,
+  friendsLoading: false,
+  requestsLoading: false,
+  suggestionsLoading: false,
 
   fetchFriends: async () => {
     try {
-      set({ loading: true });
+      set({ loading: true, friendsLoading: true });
       const friends = await friendService.getAllFriends();
       set({ friends: friends ?? [] });
     } catch (error) {
       console.error("Fetch friends error:", error);
       toast.error("Không thể tải danh sách bạn bè");
     } finally {
-      set({ loading: false });
+      set((s) => ({
+        friendsLoading: false,
+        loading: s.requestsLoading || s.suggestionsLoading,
+      }));
     }
   },
 
   fetchRequests: async () => {
     try {
-      set({ loading: true });
+      set({ loading: true, requestsLoading: true });
       const { sent, received } = await friendService.getFriendRequests();
       set({ sentRequests: sent ?? [], receivedRequests: received ?? [] });
     } catch (error) {
       console.error("Fetch requests error:", error);
       toast.error("Không thể tải lời mời kết bạn");
     } finally {
-      set({ loading: false });
+      set((s) => ({
+        requestsLoading: false,
+        loading: s.friendsLoading || s.suggestionsLoading,
+      }));
     }
   },
 
   fetchSuggestions: async () => {
     try {
-      set({ loading: true });
+      set({ loading: true, suggestionsLoading: true });
       const suggestions = await friendService.getSuggestions();
       set({ suggestions: suggestions ?? [] });
     } catch (error) {
       console.error("Fetch suggestions error:", error);
       toast.error("Không thể tải gợi ý bạn bè");
     } finally {
-      set({ loading: false });
+      set((s) => ({
+        suggestionsLoading: false,
+        loading: s.friendsLoading || s.requestsLoading,
+      }));
     }
   },
 
@@ -68,7 +80,7 @@ export const useFriendStore = create<FriendState>((set, get) => ({
       const { newFriend } = await friendService.acceptRequest(requestId);
       set({
         receivedRequests: get().receivedRequests.filter(
-          (r) => r._id !== requestId
+          (r) => r._id !== requestId,
         ),
         friends: newFriend ? [newFriend, ...get().friends] : get().friends,
       });
@@ -84,7 +96,7 @@ export const useFriendStore = create<FriendState>((set, get) => ({
       await friendService.declineRequest(requestId);
       set({
         receivedRequests: get().receivedRequests.filter(
-          (r) => r._id !== requestId
+          (r) => r._id !== requestId,
         ),
       });
       toast.success("Đã từ chối lời mời");
