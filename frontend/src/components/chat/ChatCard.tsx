@@ -1,6 +1,4 @@
-import { Card } from "@/components/ui/card";
 import { formatOnlineTime, cn } from "@/lib/utils";
-import { MoreHorizontal } from "lucide-react";
 
 interface ChatCardProps {
   convoId: string;
@@ -19,48 +17,56 @@ const ChatCard = ({
   timestamp,
   isActive,
   onSelect,
-  unreadCount,
+  unreadCount = 0,
   leftSection,
   subtitle,
 }: ChatCardProps) => {
   return (
-    <Card
-      key={convoId}
-      className={cn(
-        "border-none p-3 cursor-pointer trasition-smooth glass hover:bg-muted/30",
-        isActive &&
-          "ring-2 ring-primary/50 bg-gradient-to-tr from-primary-glow/10 to primary-foreground",
-      )}
+    <button
+      type="button"
       onClick={() => onSelect(convoId)}
+      aria-current={isActive ? "true" : undefined}
+      className={cn(
+        "group flex w-full cursor-pointer items-center gap-3 rounded-xl px-2.5 py-2.5 text-left transition-smooth outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        isActive
+          ? "bg-secondary text-foreground ring-1 ring-primary/20"
+          : "hover:bg-muted/70",
+      )}
     >
-      <div className="flex items-center gap-3">
-        <div className="relative">{leftSection}</div>
+      <div className="relative shrink-0">{leftSection}</div>
 
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center justify-between mb-1">
-            <h3
+      <div className="min-w-0 flex-1">
+        <div className="mb-0.5 flex items-center justify-between gap-2">
+          <h3
+            className={cn(
+              "truncate text-sm",
+              unreadCount > 0 || isActive
+                ? "font-semibold text-foreground"
+                : "font-medium text-foreground",
+            )}
+          >
+            {name}
+          </h3>
+
+          {timestamp ? (
+            <span
               className={cn(
-                "font-semibold text-sm truncate",
-                unreadCount && unreadCount > 0 && "text-foregroud",
+                "shrink-0 text-[11px]",
+                unreadCount > 0
+                  ? "font-semibold text-primary"
+                  : "text-muted-foreground",
               )}
             >
-              {name}
-            </h3>
-
-            <span className="text-xs text-muted-foreground">
-              {timestamp ? formatOnlineTime(timestamp) : ""}
+              {formatOnlineTime(timestamp)}
             </span>
-          </div>
+          ) : null}
+        </div>
 
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1 flex-1 min-w-0">
-              {subtitle}
-            </div>
-            <MoreHorizontal className="size-4 text-muted-forground opacity-0 group-hover:opacity-100 hover:size-5 transiton-smooth" />
-          </div>
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">{subtitle}</div>
         </div>
       </div>
-    </Card>
+    </button>
   );
 };
 

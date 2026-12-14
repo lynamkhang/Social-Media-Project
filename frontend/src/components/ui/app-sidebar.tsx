@@ -1,15 +1,14 @@
 import * as React from "react";
-import { Plus, Search, X } from "lucide-react";
-
+import { SquarePen, Search, X } from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
   SidebarHeader,
   SidebarInput,
-  SidebarMenu,
-  SidebarMenuItem,
 } from "@/components/ui/sidebar";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import AllChatList from "../chat/AllChatList";
 import CreateGroupModal from "../chat/CreateGroupModal";
 
@@ -31,90 +30,96 @@ export function AppSidebar({
 
   return (
     <>
-    <Sidebar
-      variant="inset"
-      className={`md:top-16 md:h-[calc(100svh-4rem)] ${className ?? ""}`}
-      {...props}
-    >
-      {/* Header */}
-      <SidebarHeader>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <div className="flex h-12 w-full items-center justify-between rounded-md bg-blue-600 px-4">
-              <a href="#" className="text-xl font-bold text-white">
-                UITChat
-              </a>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setCreateGroupOpen(true)}
-                  title="Tạo cuộc trò chuyện mới"
-                  aria-label="Tạo cuộc trò chuyện mới"
-                  className="flex size-8 items-center justify-center rounded-full text-white transition-colors hover:bg-blue-500 cursor-pointer"
-                >
-                  <Plus className="size-5" />
-                </button>
-              </div>
-            </div>
-          </SidebarMenuItem>
-        </SidebarMenu>
-
-        {/* Thanh tìm kiếm */}
-        <div className="relative mt-1">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
-          <SidebarInput
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Tìm kiếm cuộc trò chuyện..."
-            className="pl-8 pr-8 rounded-full bg-slate-100 border-transparent focus-visible:bg-white focus-visible:border-blue-500"
-          />
-          {searchQuery && (
-            <button
+      <Sidebar
+        variant="inset"
+        className={cn(
+          "border-r border-border md:top-[var(--topbar-height)] md:h-[calc(100dvh-var(--topbar-height))]",
+          className,
+        )}
+        {...props}
+      >
+        <SidebarHeader className="gap-3 border-b border-border/70 px-3 py-3">
+          <div className="flex items-center justify-between px-1">
+            <h1 className="text-lg font-bold tracking-tight text-foreground">
+              Tin nhắn
+            </h1>
+            <Button
               type="button"
-              onClick={() => setSearchQuery("")}
-              aria-label="Xóa tìm kiếm"
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+              variant="secondary"
+              size="icon-sm"
+              onClick={() => setCreateGroupOpen(true)}
+              title="Tạo nhóm trò chuyện"
+              aria-label="Tạo nhóm trò chuyện"
+              className="rounded-full"
             >
-              <X className="size-4" />
-            </button>
-          )}
-        </div>
+              <SquarePen className="size-4" aria-hidden="true" />
+            </Button>
+          </div>
 
-        {/* Filter chat */}
-        <div className="flex items-center gap-1.5 pt-1">
-          {CHAT_FILTERS.map((filter) => {
-            const isActive = activeFilter === filter.key;
-            return (
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <SidebarInput
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Tìm cuộc trò chuyện..."
+              aria-label="Tìm kiếm cuộc trò chuyện"
+              className="h-9 rounded-full border-border/60 bg-muted/60 pl-9 pr-8 text-sm focus-visible:bg-card"
+            />
+            {searchQuery ? (
               <button
-                key={filter.key}
                 type="button"
-                onClick={() => setActiveFilter(filter.key)}
-                className={`flex-1 rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${
-                  isActive
-                    ? "bg-blue-600 text-white"
-                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                }`}
+                onClick={() => setSearchQuery("")}
+                aria-label="Xóa tìm kiếm"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer text-muted-foreground hover:text-foreground"
               >
-                {filter.label}
+                <X className="size-3.5" aria-hidden="true" />
               </button>
-            );
-          })}
-        </div>
-      </SidebarHeader>
+            ) : null}
+          </div>
 
-      {/* Content */}
-      <SidebarContent className="beautiful-scrollbar">
-        <AllChatList search={searchQuery} filter={activeFilter} />
-      </SidebarContent>
+          <div
+            role="tablist"
+            aria-label="Lọc cuộc trò chuyện"
+            className="grid grid-cols-3 gap-1 rounded-xl bg-muted/70 p-1"
+          >
+            {CHAT_FILTERS.map((filter) => {
+              const isActive = activeFilter === filter.key;
+              return (
+                <button
+                  key={filter.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => setActiveFilter(filter.key)}
+                  className={cn(
+                    "cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-medium transition-smooth",
+                    isActive
+                      ? "bg-card text-foreground shadow-2xs"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {filter.label}
+                </button>
+              );
+            })}
+          </div>
+        </SidebarHeader>
 
-      {/* Footer */}
-      <SidebarFooter>{/* <NavUser user={data.user} /> */}</SidebarFooter>
-    </Sidebar>
-    <CreateGroupModal
-      open={createGroupOpen}
-      onClose={() => setCreateGroupOpen(false)}
-    />
+        <SidebarContent className="beautiful-scrollbar">
+          <AllChatList search={searchQuery} filter={activeFilter} />
+        </SidebarContent>
+
+        <SidebarFooter className="p-0" />
+      </Sidebar>
+
+      <CreateGroupModal
+        open={createGroupOpen}
+        onClose={() => setCreateGroupOpen(false)}
+      />
     </>
   );
 }

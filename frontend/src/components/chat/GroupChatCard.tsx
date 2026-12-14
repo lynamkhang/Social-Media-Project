@@ -1,6 +1,7 @@
 import { memo } from "react";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useChatStore } from "@/stores/useChatStore";
+import { useSidebar } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
 import type { Conversation } from "@/types/chat";
 import ChatCard from "./ChatCard";
@@ -11,6 +12,7 @@ const GroupChatCard = ({ convo }: { convo: Conversation }) => {
   const user = useAuthStore((s) => s.user);
   const isActive = useChatStore((s) => s.activeConversationId === convo._id);
   const selectConversation = useChatStore((s) => s.selectConversation);
+  const { isMobile, setOpenMobile } = useSidebar();
 
   if (!user) return null;
 
@@ -37,18 +39,21 @@ const GroupChatCard = ({ convo }: { convo: Conversation }) => {
       name={name}
       timestamp={lastMsg?.createdAt ? new Date(lastMsg.createdAt) : undefined}
       isActive={isActive}
-      onSelect={() => selectConversation(convo)}
+      onSelect={() => {
+        selectConversation(convo);
+        if (isMobile) setOpenMobile(false);
+      }}
       unreadCount={unreadCount}
       leftSection={
         <>
-          {unreadCount > 0 && <UnreadCountBadge unreadCount={unreadCount} />}
+          {unreadCount > 0 ? <UnreadCountBadge unreadCount={unreadCount} /> : null}
           <GroupChatAvatar participants={convo.participants} type="chat" />
         </>
       }
       subtitle={
         <p
           className={cn(
-            "text-sm truncate",
+            "truncate text-xs",
             isSystem
               ? "italic text-muted-foreground"
               : unreadCount > 0

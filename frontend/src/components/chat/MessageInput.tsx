@@ -1,12 +1,11 @@
-import { useState } from "react";
-import { ImagePlus, Send } from "lucide-react";
+import { useRef, useState } from "react";
+import { SendHorizontal } from "lucide-react";
 import { toast } from "sonner";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useChatStore } from "@/stores/useChatStore";
 import { useFriendStore } from "@/stores/useFriendStore";
 import type { Conversation } from "@/types/chat";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
 import EmojiPicker from "./EmojiPicker";
 
 const MessageInput = ({ selectedConvo }: { selectedConvo: Conversation }) => {
@@ -16,6 +15,7 @@ const MessageInput = ({ selectedConvo }: { selectedConvo: Conversation }) => {
   const friends = useFriendStore((s) => s.friends);
   const friendsLoading = useFriendStore((s) => s.loading);
   const [value, setValue] = useState("");
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   if (!user) return null;
 
@@ -32,18 +32,24 @@ const MessageInput = ({ selectedConvo }: { selectedConvo: Conversation }) => {
 
   if (isNotFriend) {
     return (
-      <div className="flex items-center justify-center px-4 py-4 min-h-[68px] border-t bg-background text-sm text-muted-foreground text-center">
-        Các bạn không còn là bạn bè - kết bạn lại để tiếp tục trò chuyện
+      <div className="flex min-h-16 items-center justify-center border-t border-border bg-card px-4 py-3 text-center text-sm text-muted-foreground">
+        Các bạn không còn là bạn bè — hãy kết bạn lại để tiếp tục trò chuyện.
       </div>
     );
   }
 
-  const handleSend = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const resetTextareaHeight = () => {
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "auto";
+    }
+  };
+
+  const submitMessage = async () => {
     const content = value.trim();
     if (!content) return;
 
     setValue("");
+    resetTextareaHeight();
 
     try {
       if (selectedConvo.type === "direct") {
@@ -58,38 +64,59 @@ const MessageInput = ({ selectedConvo }: { selectedConvo: Conversation }) => {
     }
   };
 
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void submitMessage();
+  };
+
+  const handleInput = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    setValue(e.target.value);
+    const el = e.target;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      void submitMessage();
+    }
+  };
+
   return (
     <form
-      onSubmit={handleSend}
-      className="flex items-center gap-2.5 px-4 py-3.5 min-h-[68px] bg-background"
+      onSubmit={handleSubmit}
+      className="flex items-end gap-2 border-t border-border bg-card px-3 py-2.5 sm:px-4 sm:py-3"
     >
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        className="size-10 rounded-full hover:bg-primary/10 transition-smooth"
-      >
-        <ImagePlus className="size-5" />
-      </Button>
-
-      <div className="flex-1 relative">
-        <Input
+      <div className="flex flex-1 items-end gap-1 rounded-2xl border border-input bg-muted/50 px-3 py-1.5 transition-smooth focus-within:border-ring focus-within:bg-card focus-within:ring-[3px] focus-within:ring-ring/25">
+        <textarea
+          ref={textareaRef}
+          rows={1}
           value={value}
-          onChange={(e) => setValue(e.target.value)}
-          placeholder="Aa"
-          className="pl-4 pr-12 h-11 rounded-full text-base md:text-base bg-white border-border/50 focus:border-primary/50 transition-smooth"
+          onChange={handleInput}
+          onKeyDown={handleKeyDown}
+          placeholder="Nhập tin nhắn... (Shift+Enter để xuống dòng)"
+          aria-label="Nội dung tin nhắn"
+          className="max-h-32 min-h-[26px] w-full resize-none bg-transparent py-1 text-[15px] leading-snug text-foreground placeholder:text-muted-foreground outline-none beautiful-scrollbar"
         />
-        <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
-          <EmojiPicker onChange={(emoji) => setValue((prev) => prev + emoji)} />
+        <div className="shrink-0 pb-0.5">
+          <EmojiPicker
+            onChange={(emoji) => {
+              setValue((prev) => prev + emoji);
+              textareaRef.current?.focus();
+            }}
+          />
         </div>
       </div>
 
       <Button
         type="submit"
-        className="h-11 px-4 rounded-full bg-gradient-chat hover:shadow-glow transition-smooth hover:scale-105"
+        size="icon-lg"
         disabled={!value.trim()}
+        aria-label="Gửi tin nhắn"
+        className="shrink-0 rounded-full"
       >
-        <Send className="size-5 text-white" />
+        <SendHorizontal className="size-5" aria-hidden="true" />
       </Button>
     </form>
   );

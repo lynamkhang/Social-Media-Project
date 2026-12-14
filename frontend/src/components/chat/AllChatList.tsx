@@ -1,8 +1,10 @@
 import { useEffect, useMemo } from "react";
+import { MessageCircle } from "lucide-react";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useChatStore } from "@/stores/useChatStore";
 import { useFriendStore } from "@/stores/useFriendStore";
 import type { Conversation } from "@/types/chat";
+import { Skeleton } from "../ui/skeleton";
 import DirectMessageCard from "./DirectMessageCard";
 import GroupChatCard from "./GroupChatCard";
 
@@ -24,7 +26,6 @@ const AllChatList = ({ search = "", filter = "all" }: AllChatListProps) => {
   const conversationsWithPlaceholders = useMemo<Conversation[]>(() => {
     if (!user) return conversations;
 
-    // Thu thập ID những người bạn đã có cuộc trò chuyện direct thật
     const existingDirectUserIds = new Set(
       conversations
         .filter((convo) => convo.type === "direct")
@@ -91,18 +92,35 @@ const AllChatList = ({ search = "", filter = "all" }: AllChatListProps) => {
     conversationsWithPlaceholders.length === 0
   ) {
     return (
-      <div className="p-4 text-center text-sm text-muted-foreground">
-        Đang tải cuộc trò chuyện...
+      <div aria-busy="true" className="space-y-2 p-2.5">
+        {Array.from({ length: 6 }).map((_, idx) => (
+          <div key={idx} className="flex items-center gap-3 p-2">
+            <Skeleton className="size-11 rounded-full shrink-0" />
+            <div className="flex-1 space-y-2">
+              <Skeleton className="h-3.5 w-2/3" />
+              <Skeleton className="h-3 w-4/5" />
+            </div>
+          </div>
+        ))}
       </div>
     );
   }
 
   if (filteredConversations.length === 0) {
     return (
-      <div className="p-4 text-center text-sm text-muted-foreground">
-        {keyword
-          ? "Không tìm thấy cuộc trò chuyện hoặc bạn bè phù hợp"
-          : "Chưa có cuộc trò chuyện hoặc bạn bè nào"}
+      <div className="flex flex-col items-center justify-center px-4 py-12 text-center">
+        <MessageCircle
+          className="mb-2 size-8 text-muted-foreground/50"
+          aria-hidden="true"
+        />
+        <p className="text-sm font-medium text-foreground">
+          {keyword ? "Không tìm thấy kết quả" : "Chưa có cuộc trò chuyện"}
+        </p>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {keyword
+            ? "Thử từ khóa khác hoặc xóa bộ lọc."
+            : "Kết bạn mới để bắt đầu nhắn tin."}
+        </p>
       </div>
     );
   }

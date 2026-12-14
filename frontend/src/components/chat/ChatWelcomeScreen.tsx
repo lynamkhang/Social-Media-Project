@@ -1,24 +1,22 @@
+import { MessageSquareText } from "lucide-react";
 import { SidebarInset } from "../ui/sidebar";
 import ChatWindowHeader from "./ChatWindowHeader";
 
 const ChatWelcomeScreen = () => {
   return (
-    <SidebarInset className="flex w-full h-full bg-transparent">
+    <SidebarInset className="flex h-full w-full flex-col overflow-hidden rounded-none md:rounded-2xl border-0 md:border border-border bg-card">
       <ChatWindowHeader />
-      <div className="flex bg-primary-foreground rounded-2xl flex-1 items-center justify-center">
-        <div className="text-center">
-          <div className="size-24 mx-auto mb-6 bg-white border border-border rounded-full flex items-center justify-center shadow-glow pulse-ring p-3">
-            <img
-              src="/logo.png"
-              alt="UITChat Logo"
-              className="size-full object-contain"
-            />
+      <div className="flex flex-1 items-center justify-center bg-chat-canvas p-6">
+        <div className="flex max-w-sm flex-col items-center text-center">
+          <div className="mb-5 flex size-16 items-center justify-center rounded-2xl border border-border bg-card text-primary shadow-xs">
+            <MessageSquareText className="size-8" aria-hidden="true" />
           </div>
-          <h2 className="text-2xl font-bold mb-2 bg-gradient-chat bg-clip-text text-transparent">
-            Chào mừng bạn đến với UITChat!  
+          <h2 className="text-xl font-bold tracking-tight text-foreground">
+            Tin nhắn UITSocial
           </h2>
-          <p className="text-muted-foreground">
-            Chọn một cuộc hội thoại để bắt đầu chat!
+          <p className="mt-1.5 text-sm text-muted-foreground">
+            Chọn một cuộc trò chuyện từ danh sách bên trái hoặc tạo nhóm mới để
+            bắt đầu nhắn tin theo thời gian thực.
           </p>
         </div>
       </div>

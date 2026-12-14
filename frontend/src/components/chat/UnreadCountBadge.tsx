@@ -1,10 +1,11 @@
 const UnreadCountBadge = ({ unreadCount }: { unreadCount: number }) => {
   return (
-    <div className="pulse-ring absolute z-20 -top-1 -right-1">
-      <span className="flex size-5 items-center justify-center rounded-full bg-gradient-chat text-[10px] font-semibold text-white border border-background">
-        {unreadCount > 9 ? "9+" : unreadCount}
-      </span>
-    </div>
+    <span
+      aria-label={`${unreadCount} tin nhắn chưa đọc`}
+      className="absolute -top-1 -right-1 z-20 flex min-w-5 h-5 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground ring-2 ring-card"
+    >
+      {unreadCount > 9 ? "9+" : unreadCount}
+    </span>
   );
 };
 

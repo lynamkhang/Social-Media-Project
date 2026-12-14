@@ -1,12 +1,22 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { Check, Search, UserMinus, UserPlus, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useChatStore } from "@/stores/useChatStore";
 import { useFriendStore } from "@/stores/useFriendStore";
 import type { Conversation } from "@/types/chat";
+import { cn } from "@/lib/utils";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../ui/dialog";
+import { ConfirmDialog } from "../ui/confirm-dialog";
 import UserAvatar from "../profile/UserAvatar";
 
 interface CreateGroupModalProps {
@@ -25,38 +35,39 @@ const CreateGroupModal = ({
   const createConversation = useChatStore((s) => s.createConversation);
   const addGroupMembers = useChatStore((s) => s.addGroupMembers);
   const removeGroupMember = useChatStore((s) => s.removeGroupMember);
-  const isAddMode = !!targetGroup;
+
+  const isAddMode = Boolean(targetGroup);
   const copy = isAddMode
     ? {
         title: "Quản lý thành viên",
-        submit: "Thêm",
+        desc: "Xem danh sách thành viên hiện tại hoặc thêm bạn bè vào nhóm.",
+        submit: "Thêm thành viên",
         loading: "Đang thêm...",
         error: "Không thể thêm thành viên. Vui lòng thử lại!",
       }
     : {
         title: "Tạo nhóm trò chuyện",
+        desc: "Đặt tên nhóm và chọn những người bạn muốn trò chuyện cùng.",
         submit: "Tạo nhóm",
         loading: "Đang tạo...",
         error: "Không thể tạo nhóm. Vui lòng thử lại!",
       };
+
   const isCreator =
-    !!targetGroup &&
-    !!currentUser &&
-    targetGroup.group?.createdBy === currentUser._id;
+    Boolean(targetGroup) &&
+    Boolean(currentUser) &&
+    targetGroup?.group?.createdBy === currentUser?._id;
 
   const [name, setName] = useState("");
   const [search, setSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [removingId, setRemovingId] = useState<string | null>(null);
-  const dialogRef = useRef<HTMLDialogElement>(null);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
-    else if (!open && dialog.open) dialog.close();
-  }, [open]);
+  const [pendingRemove, setPendingRemove] = useState<{
+    id: string;
+    name: string;
+    isSelf: boolean;
+  } | null>(null);
 
   const existingMemberIds = useMemo(
     () => new Set(targetGroup?.participants.map((p) => p._id) ?? []),
@@ -76,8 +87,6 @@ const CreateGroupModal = ({
     [friends, existingMemberIds, keyword],
   );
 
-  if (!open) return null;
-
   const toggleMember = (id: string) => {
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
@@ -88,6 +97,7 @@ const CreateGroupModal = ({
     setName("");
     setSearch("");
     setSelectedIds([]);
+    setPendingRemove(null);
     onClose();
   };
 
@@ -115,18 +125,21 @@ const CreateGroupModal = ({
     }
   };
 
-  const handleRemoveMember = async (memberId: string, fullName?: string) => {
-    if (!targetGroup || removingId) return;
-    const isSelf = memberId === currentUser?._id;
-    setRemovingId(memberId);
+  const confirmRemoveMember = async () => {
+    if (!targetGroup || !pendingRemove || removingId) return;
+    setRemovingId(pendingRemove.id);
     try {
-      await removeGroupMember(targetGroup._id, memberId);
+      await removeGroupMember(targetGroup._id, pendingRemove.id);
       toast.success(
-        isSelf
+        pendingRemove.isSelf
           ? "Đã rời khỏi nhóm"
-          : `Đã xóa ${fullName || "thành viên"} khỏi nhóm`,
+          : `Đã xóa ${pendingRemove.name} khỏi nhóm`,
       );
-      if (isSelf) resetAndClose();
+      if (pendingRemove.isSelf) {
+        resetAndClose();
+      } else {
+        setPendingRemove(null);
+      }
     } catch {
       toast.error("Không thể xóa thành viên. Vui lòng thử lại!");
     } finally {
@@ -137,201 +150,227 @@ const CreateGroupModal = ({
   const selectedFriends = friends.filter((f) => selectedIds.includes(f._id));
 
   return (
-    <dialog
-      ref={dialogRef}
-      onClose={resetAndClose}
-      onClick={(e) => {
-        if (e.target === dialogRef.current) resetAndClose();
-      }}
-      className="m-auto w-full max-w-md rounded-2xl bg-white p-0 shadow-xl border border-border overflow-hidden backdrop:bg-black/50"
-    >
-      <div>
-        <div className="flex items-center justify-between border-b px-5 py-4">
-          <div className="flex items-center gap-2">
-            {isAddMode ? (
-              <UserPlus className="size-5 text-blue-600" />
-            ) : (
-              <Users className="size-5 text-blue-600" />
-            )}
-            <h2 className="text-lg font-semibold text-slate-800">
-              {copy.title}
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={resetAndClose}
-            aria-label="Đóng"
-            className="rounded-full p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
-          >
-            <X className="size-5" />
-          </button>
-        </div>
+    <>
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) resetAndClose();
+        }}
+      >
+        <DialogContent className="max-w-md p-0 overflow-hidden gap-0">
+          <DialogHeader className="border-b border-border px-5 py-4">
+            <DialogTitle className="flex items-center gap-2">
+              {isAddMode ? (
+                <UserPlus className="size-5 text-primary" aria-hidden="true" />
+              ) : (
+                <Users className="size-5 text-primary" aria-hidden="true" />
+              )}
+              <span>{copy.title}</span>
+            </DialogTitle>
+            <DialogDescription>{copy.desc}</DialogDescription>
+          </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          {isAddMode && targetGroup && (
-            <div className="space-y-2">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                Thành viên hiện tại ({targetGroup.participants.length})
-              </p>
-              <div className="max-h-40 overflow-y-auto space-y-1 beautiful-scrollbar pr-1">
-                {targetGroup.participants.map((p) => {
-                  const isSelf = p._id === currentUser?._id;
-                  const isGroupOwner = p._id === targetGroup.group?.createdBy;
-                  const canRemove = isSelf || isCreator;
-                  return (
-                    <div
-                      key={p._id}
-                      className="flex items-center justify-between rounded-xl px-3 py-1.5 bg-slate-50"
+          <form onSubmit={handleSubmit} className="space-y-4 p-5">
+            {isAddMode && targetGroup ? (
+              <div className="space-y-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Thành viên hiện tại ({targetGroup.participants.length})
+                </p>
+                <div className="max-h-40 space-y-1 overflow-y-auto pr-1 beautiful-scrollbar">
+                  {targetGroup.participants.map((p) => {
+                    const isSelf = p._id === currentUser?._id;
+                    const isGroupOwner = p._id === targetGroup.group?.createdBy;
+                    const canRemove = isSelf || isCreator;
+                    return (
+                      <div
+                        key={p._id}
+                        className="flex items-center justify-between rounded-xl bg-muted/60 px-3 py-1.5"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <UserAvatar
+                            type="chat"
+                            name={p.fullName ?? "UITSocial"}
+                            avatarUrl={p.avatarUrl ?? undefined}
+                          />
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-medium text-foreground">
+                              {p.fullName}
+                              {isSelf ? " (Bạn)" : ""}
+                            </p>
+                            {isGroupOwner ? (
+                              <p className="text-[11px] font-medium text-primary">
+                                Trưởng nhóm
+                              </p>
+                            ) : null}
+                          </div>
+                        </div>
+                        {canRemove ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            disabled={removingId === p._id}
+                            onClick={() =>
+                              setPendingRemove({
+                                id: p._id,
+                                name: p.fullName || "thành viên",
+                                isSelf,
+                              })
+                            }
+                            className="shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          >
+                            <UserMinus className="size-3.5" aria-hidden="true" />
+                            <span>{isSelf ? "Rời nhóm" : "Xóa"}</span>
+                          </Button>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="border-t border-border pt-2">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Thêm bạn bè
+                  </p>
+                </div>
+              </div>
+            ) : null}
+
+            {!isAddMode ? (
+              <Input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Đặt tên nhóm..."
+                aria-label="Tên nhóm trò chuyện"
+                autoFocus
+              />
+            ) : null}
+
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Tìm kiếm bạn bè..."
+                aria-label="Tìm kiếm bạn bè để thêm"
+                className="rounded-full bg-muted/50 pl-9"
+              />
+            </div>
+
+            {selectedFriends.length > 0 ? (
+              <div className="flex max-h-20 flex-wrap gap-1.5 overflow-y-auto beautiful-scrollbar">
+                {selectedFriends.map((f) => (
+                  <span
+                    key={f._id}
+                    className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-1 text-xs font-medium text-secondary-foreground"
+                  >
+                    {f.fullName}
+                    <button
+                      type="button"
+                      onClick={() => toggleMember(f._id)}
+                      aria-label={`Bỏ chọn ${f.fullName}`}
+                      className="cursor-pointer rounded-full p-0.5 hover:bg-primary/15"
                     >
-                      <div className="flex items-center gap-2.5 min-w-0">
+                      <X className="size-3" aria-hidden="true" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            ) : null}
+
+            <div className="max-h-52 space-y-1 overflow-y-auto pr-1 beautiful-scrollbar">
+              {filteredFriends.length === 0 ? (
+                <p className="py-6 text-center text-sm text-muted-foreground">
+                  {keyword
+                    ? "Không tìm thấy bạn bè phù hợp"
+                    : "Chưa có bạn bè nào để thêm vào nhóm"}
+                </p>
+              ) : (
+                filteredFriends.map((friend) => {
+                  const checked = selectedIds.includes(friend._id);
+                  return (
+                    <button
+                      key={friend._id}
+                      type="button"
+                      aria-pressed={checked}
+                      onClick={() => toggleMember(friend._id)}
+                      className={cn(
+                        "flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-left transition-smooth",
+                        checked ? "bg-secondary" : "hover:bg-muted",
+                      )}
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
                         <UserAvatar
                           type="chat"
-                          name={p.fullName ?? "SVUIT"}
-                          avatarUrl={p.avatarUrl ?? undefined}
+                          name={friend.fullName}
+                          avatarUrl={friend.avatarUrl}
                         />
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-medium text-slate-800">
-                            {p.fullName}
-                            {isSelf && " (Bạn)"}
-                          </p>
-                          {isGroupOwner && (
-                            <p className="text-[11px] text-blue-600">
-                              Trưởng nhóm
-                            </p>
-                          )}
-                        </div>
+                        <span className="truncate text-sm font-medium text-foreground">
+                          {friend.fullName}
+                        </span>
                       </div>
-                      {canRemove && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          disabled={removingId === p._id}
-                          onClick={() => handleRemoveMember(p._id, p.fullName)}
-                          className="h-7 px-2 text-xs text-red-600 hover:bg-red-50 hover:text-red-700 shrink-0"
-                        >
-                          <UserMinus className="mr-1 size-3.5" />
-                          {isSelf ? "Rời nhóm" : "Xóa"}
-                        </Button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-              <div className="border-t pt-2">
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  Thêm bạn bè
-                </p>
-              </div>
-            </div>
-          )}
-
-          {!isAddMode && (
-            <Input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Đặt tên nhóm..."
-              autoFocus
-              className="h-10"
-            />
-          )}
-
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Tìm kiếm bạn bè..."
-              className="pl-9 h-10 rounded-full bg-slate-50"
-            />
-          </div>
-
-          {selectedFriends.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto beautiful-scrollbar">
-              {selectedFriends.map((f) => (
-                <span
-                  key={f._id}
-                  className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700"
-                >
-                  {f.fullName}
-                  <button
-                    type="button"
-                    onClick={() => toggleMember(f._id)}
-                    aria-label={`Bỏ ${f.fullName}`}
-                    className="hover:text-blue-900 cursor-pointer"
-                  >
-                    <X className="size-3.5" />
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
-
-          <div className="max-h-56 overflow-y-auto space-y-1 beautiful-scrollbar pr-1">
-            {filteredFriends.length === 0 ? (
-              <p className="py-6 text-center text-sm text-muted-foreground">
-                {keyword
-                  ? "Không tìm thấy bạn bè phù hợp"
-                  : "Chưa có bạn bè nào để thêm vào nhóm"}
-              </p>
-            ) : (
-              filteredFriends.map((friend) => {
-                const checked = selectedIds.includes(friend._id);
-                return (
-                  <button
-                    key={friend._id}
-                    type="button"
-                    onClick={() => toggleMember(friend._id)}
-                    className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left transition-colors cursor-pointer ${
-                      checked ? "bg-blue-50" : "hover:bg-slate-100"
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <UserAvatar
-                        type="chat"
-                        name={friend.fullName}
-                        avatarUrl={friend.avatarUrl}
-                      />
-                      <span className="truncate text-sm font-medium text-slate-800">
-                        {friend.fullName}
+                      <span
+                        className={cn(
+                          "flex size-5 shrink-0 items-center justify-center rounded-full border transition-smooth",
+                          checked
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : "border-input",
+                        )}
+                      >
+                        {checked ? (
+                          <Check className="size-3.5" aria-hidden="true" />
+                        ) : null}
                       </span>
-                    </div>
-                    <span
-                      className={`flex size-5 shrink-0 items-center justify-center rounded-full border ${
-                        checked
-                          ? "border-blue-600 bg-blue-600 text-white"
-                          : "border-slate-300"
-                      }`}
-                    >
-                      {checked && <Check className="size-3.5" />}
-                    </span>
-                  </button>
-                );
-              })
-            )}
-          </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
 
-          <div className="flex justify-end gap-2 pt-2 border-t">
-            <Button type="button" variant="ghost" onClick={resetAndClose}>
-              Huỷ
-            </Button>
-            <Button
-              type="submit"
-              disabled={
-                (!isAddMode && !name.trim()) ||
-                selectedIds.length === 0 ||
-                submitting
-              }
-              className="bg-blue-600 text-white hover:bg-blue-700"
-            >
-              {submitting
-                ? copy.loading
-                : `${copy.submit}${selectedIds.length ? ` (${selectedIds.length})` : ""}`}
-            </Button>
-          </div>
-        </form>
-      </div>
-    </dialog>
+            <DialogFooter className="border-t border-border pt-3">
+              <Button type="button" variant="ghost" onClick={resetAndClose}>
+                Huỷ
+              </Button>
+              <Button
+                type="submit"
+                loading={submitting}
+                disabled={
+                  (!isAddMode && !name.trim()) ||
+                  selectedIds.length === 0 ||
+                  submitting
+                }
+              >
+                {submitting
+                  ? copy.loading
+                  : `${copy.submit}${selectedIds.length ? ` (${selectedIds.length})` : ""}`}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(pendingRemove)}
+        onOpenChange={(openState) => {
+          if (!openState) setPendingRemove(null);
+        }}
+        title={
+          pendingRemove?.isSelf
+            ? "Rời khỏi nhóm trò chuyện?"
+            : `Xóa ${pendingRemove?.name ?? "thành viên"} khỏi nhóm?`
+        }
+        description={
+          pendingRemove?.isSelf
+            ? "Bạn sẽ không còn nhận được tin nhắn mới từ nhóm này."
+            : "Thành viên này sẽ bị xóa khỏi nhóm trò chuyện hiện tại."
+        }
+        confirmLabel={pendingRemove?.isSelf ? "Rời nhóm" : "Xóa thành viên"}
+        loading={Boolean(removingId)}
+        onConfirm={confirmRemoveMember}
+      />
+    </>
   );
 };
 

@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { cn, formatMessageTime } from "@/lib/utils";
 import type { Message, Participant } from "@/types/chat";
 import UserAvatar from "../profile/UserAvatar";
@@ -54,85 +55,89 @@ const MessageItem = ({
   const isSending = message._id.startsWith("temp-");
   const isGroupBreak =
     !prevMessage ||
+    prevMessage.messageType === "system" ||
     message.senderId !== prevMessage.senderId ||
     new Date(message.createdAt).getTime() -
       new Date(prevMessage.createdAt).getTime() >
-      30000;
+      120000;
 
   return (
     <div
       className={cn(
-        "flex gap-2 message-bounce",
+        "flex gap-2",
+        isGroupBreak && "mt-2",
+        isSending && "message-enter",
         message.isOwn ? "justify-end" : "justify-start",
       )}
     >
-      {/* avatar */}
-      {!message.isOwn && (
-        <div className="w-8 shrink-0">
-          {isGroupBreak && (
+      {!message.isOwn ? (
+        <div className="w-8 shrink-0 self-end">
+          {isGroupBreak ? (
             <UserAvatar
               type="chat"
-              name={sender?.fullName ?? "SVUIT"}
+              name={sender?.fullName ?? "UITSocial"}
               avatarUrl={sender?.avatarUrl ?? undefined}
             />
-          )}
+          ) : null}
         </div>
-      )}
+      ) : null}
 
-      {/* Tin nhắn */}
       <div
         className={cn(
-          "max-w-sm lg:max-w-xl space-y-1 flex flex-col",
+          "flex max-w-[78%] sm:max-w-md lg:max-w-xl flex-col space-y-1",
           message.isOwn ? "items-end" : "items-start",
         )}
       >
-        {showSenderName && !message.isOwn && isGroupBreak && (
-          <span className="text-xs font-medium text-muted-foreground px-1">
+        {showSenderName && !message.isOwn && isGroupBreak ? (
+          <span className="px-1 text-xs font-medium text-muted-foreground">
             {sender?.fullName ?? "Thành viên"}
           </span>
-        )}
+        ) : null}
+
         <div
           className={cn(
-            "break-words transition-opacity duration-150",
+            "whitespace-pre-wrap break-words transition-opacity duration-150",
             isSending && "opacity-70",
             emojiSizeClass
               ? `${emojiSizeClass} px-1 py-0.5`
               : cn(
-                  "rounded-2xl px-4 py-3 text-base leading-relaxed",
-                  message.isOwn ? "chat-bubble-sent" : "chat-bubble-received",
+                  "rounded-2xl px-3.5 py-2.5 text-[15px] leading-relaxed",
+                  message.isOwn
+                    ? "chat-bubble-sent rounded-br-md"
+                    : "chat-bubble-received rounded-bl-md",
                 ),
           )}
         >
           {message.content}
         </div>
 
-        {/* Time */}
-        {isGroupBreak && (
-          <span className="text-xs text-muted-foreground px-1">
-            {formatMessageTime(new Date(message.createdAt))}
-          </span>
-        )}
+        <div className="flex items-center gap-1.5 px-1">
+          {isGroupBreak ? (
+            <span className="text-[11px] text-muted-foreground">
+              {formatMessageTime(new Date(message.createdAt))}
+            </span>
+          ) : null}
 
-        {/* Seen / Delivered */}
-        {message.isOwn && isLastMessage && (
-          <span
-            className={cn(
-              "inline-flex items-center rounded-full px-1.5 py-0.5 text-xs font-medium",
-              lastMessageStatus === "seen"
-                ? "bg-primary/20 text-primary"
-                : "bg-muted text-muted-foreground",
-            )}
-          >
-            {isSending
-              ? "Đang gửi..."
-              : lastMessageStatus === "seen"
-                ? "Đã xem"
-                : "Đã gửi"}
-          </span>
-        )}
+          {message.isOwn && isLastMessage ? (
+            <span
+              className={cn(
+                "text-[11px] font-medium",
+                lastMessageStatus === "seen"
+                  ? "text-primary"
+                  : "text-muted-foreground",
+              )}
+            >
+              {isSending
+                ? "Đang gửi..."
+                : lastMessageStatus === "seen"
+                  ? "Đã xem"
+                  : "Đã gửi"}
+            </span>
+          ) : null}
+        </div>
       </div>
     </div>
   );
 };
 
-export default MessageItem;
+export default memo(MessageItem);
