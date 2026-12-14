@@ -48,6 +48,14 @@ export const findOrCreateDirectConversation = async (userId, participantId) => {
   }
 };
 
+const formatLastMessagePreview = (message) =>
+  message.content ||
+  (message.messageType === "video"
+    ? "[Video]"
+    : message.messageType === "image"
+      ? "[Hình ảnh]"
+      : "");
+
 export const updateConversationAfterCreateMessage = (
   conversation,
   message,
@@ -69,7 +77,7 @@ export const updateConversationAfterCreateMessage = (
       lastMessageAt: message.createdAt,
       lastMessage: {
         _id: message._id,
-        content: message.content,
+        content: formatLastMessagePreview(message),
         senderId,
         messageType: message.messageType || "text",
         createdAt: message.createdAt,
@@ -118,7 +126,7 @@ export const emitNewMessage = (io, conversation, message) => {
       _id: conversation._id,
       lastMessage: {
         _id: message._id,
-        content: message.content,
+        content: formatLastMessagePreview(message),
         messageType: message.messageType || "text",
         createdAt: message.createdAt,
         senderId: senderObj,
