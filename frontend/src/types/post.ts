@@ -29,6 +29,7 @@ export interface Post {
   likesCount: number;
   commentsCount: number;
   sharesCount: number;
+  isLiked?: boolean;
   visibility: PostVisibility;
   isArchived?: boolean;
   createdAt: string;
@@ -43,11 +44,31 @@ export interface CreatePostPayload {
   location: string;
 }
 
+export type CommentReactionType =
+  | "like"
+  | "love"
+  | "haha"
+  | "wow"
+  | "sad"
+  | "angry";
+
 export interface PostComment {
   _id: string;
   author: PostAuthor;
   content: string;
+  media?: PostMediaItem[];
+  parentId?: string | null;
+  replyToUser?: {
+    _id: string;
+    username?: string;
+    fullName: string;
+  } | null;
+  reactions?: Partial<Record<CommentReactionType, number>>;
+  myReaction?: CommentReactionType | null;
+  isHidden?: boolean;
+  editedAt?: string | null;
   createdAt: string;
+  pending?: boolean;
 }
 
 export interface UpdatePostPayload {

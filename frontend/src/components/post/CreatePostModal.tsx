@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { usePostStore } from "@/stores/usePostStore";
 import type { Post, PostVisibility } from "@/types/post";
-import { cn } from "@/lib/utils";
+import { cn, normalizeMediaFile } from "@/lib/utils";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import {
@@ -40,13 +40,6 @@ const VISIBILITY_OPTIONS: {
 ];
 
 const MAX_MEDIA = 10;
-
-// ponytail: mime/ext check mirrors multer.js; server remains source of truth
-const normalizeMediaFile = (file: File) => {
-  if (file.name && /\.[a-z0-9]+$/i.test(file.name)) return file;
-  const ext = file.type.split("/")[1]?.split(";")[0]?.replace("jpeg", "jpg") || "png";
-  return new File([file], `pasted-${Date.now()}.${ext}`, { type: file.type || "image/png" });
-};
 
 export function CreatePostModal({
   open,

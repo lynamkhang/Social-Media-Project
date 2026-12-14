@@ -49,3 +49,52 @@ export const formatMessageTime = (date: Date) => {
   if (date.getFullYear() === now.getFullYear()) return dayFmt.format(date);
   return fullFmt.format(date);
 };
+
+const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const EMOJI_GRAPHEME_RE = /(?:\p{Extended_Pictographic}|\p{Regional_Indicator})/u;
+
+export const getEmojiSizeClass = (content?: string | null): string | null => {
+  const trimmed = content?.trim();
+  if (!trimmed) return null;
+
+  const graphemes = Array.from(segmenter.segment(trimmed), (s) => s.segment).filter(
+    (g) => g.trim() !== "",
+  );
+  if (
+    graphemes.length === 0 ||
+    graphemes.length > 6 ||
+    !graphemes.every((g) => EMOJI_GRAPHEME_RE.test(g))
+  ) {
+    return null;
+  }
+
+  if (graphemes.length === 1) return "text-5xl leading-none";
+  if (graphemes.length <= 3) return "text-3xl leading-tight";
+  return "text-2xl leading-snug";
+};
+
+// ponytail: mime/ext check mirrors multer.js; server remains source of truth
+export const normalizeMediaFile = (file: File) => {
+  if (file.name && /\.[a-z0-9]+$/i.test(file.name)) return file;
+  const ext =
+    file.type.split("/")[1]?.split(";")[0]?.replace("jpeg", "jpg") || "png";
+  return new File([file], `pasted-${Date.now()}.${ext}`, {
+    type: file.type || "image/png",
+  });
+};
+
+export type ReactionType = "like" | "love" | "haha" | "wow" | "sad" | "angry";
+
+export const REACTION_OPTIONS: {
+  type: ReactionType;
+  emoji: string;
+  label: string;
+  colorClass: string;
+}[] = [
+  { type: "like", emoji: "👍", label: "Thích", colorClass: "text-primary" },
+  { type: "love", emoji: "❤️", label: "Yêu thích", colorClass: "text-engagement" },
+  { type: "haha", emoji: "😂", label: "Haha", colorClass: "text-warning" },
+  { type: "wow", emoji: "😮", label: "Wow", colorClass: "text-warning" },
+  { type: "sad", emoji: "😢", label: "Buồn", colorClass: "text-warning" },
+  { type: "angry", emoji: "😡", label: "Phẫn nộ", colorClass: "text-destructive" },
+];

@@ -1,4 +1,4 @@
-import { memo, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { Link } from "react-router";
 import {
   Globe,
@@ -15,7 +15,7 @@ import {
 import { toast } from "sonner";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { usePostStore } from "@/stores/usePostStore";
-import type { Post, PostAuthor, PostVisibility } from "@/types/post";
+import type { Post, PostAuthor, PostMediaItem, PostVisibility } from "@/types/post";
 import { cn, formatOnlineTime } from "@/lib/utils";
 import { Card } from "../ui/card";
 import { Button } from "../ui/button";
@@ -41,6 +41,7 @@ const VISIBILITY_META: Record<
 };
 
 const CAPTION_TRUNCATE_LIMIT = 280;
+const EMPTY_MEDIA: PostMediaItem[] = [];
 
 interface PostCardProps {
   post: Post;
@@ -52,12 +53,38 @@ const PostCardBase = ({ post }: PostCardProps) => {
   const liked = usePostStore((s) => Boolean(s.likedPostIds[post._id]));
   const toggleLike = usePostStore((s) => s.toggleLike);
   const sharePost = usePostStore((s) => s.sharePost);
+  const focusedCommentSeq = usePostStore((s) =>
+    s.focusTarget?.postId === post._id && s.focusTarget.openComments
+      ? s.focusTarget.seq
+      : null,
+  );
+  const focusedCommentId = usePostStore((s) =>
+    s.focusTarget?.postId === post._id && s.focusTarget.openComments
+      ? (s.focusTarget.commentId ?? null)
+      : null,
+  );
 
   const [expanded, setExpanded] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
+  const [highlightComment, setHighlightComment] = useState<{
+    id: string | null;
+    seq: number;
+  } | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+
+  useEffect(() => {
+    if (focusedCommentSeq === null) return;
+    requestAnimationFrame(() => {
+      document
+        .getElementById(`post-${post._id}`)
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    setHighlightComment({ id: focusedCommentId, seq: focusedCommentSeq });
+    setCommentsOpen(true);
+    usePostStore.getState().setFocusTarget(null);
+  }, [focusedCommentSeq, focusedCommentId, post._id]);
 
   const author: PostAuthor =
     typeof post.userId === "string"
@@ -236,7 +263,7 @@ const PostCardBase = ({ post }: PostCardProps) => {
         ) : null}
 
         {/* Media */}
-        <PostMediaGrid media={post.media ?? []} />
+        <PostMediaGrid media={post.media ?? EMPTY_MEDIA} />
 
         {/* Actions */}
         <footer className="mt-3 flex items-center gap-1">
@@ -287,32 +314,40 @@ const PostCardBase = ({ post }: PostCardProps) => {
         </footer>
       </Card>
 
-      <CommentModal
-        open={commentsOpen}
-        onOpenChange={setCommentsOpen}
-        post={post}
-        author={author}
-        isOwner={isOwner}
-        onShare={handleShare}
-      />
+      {commentsOpen ? (
+        <CommentModal
+          open={commentsOpen}
+          onOpenChange={(next) => {
+            setCommentsOpen(next);
+            if (!next) setHighlightComment(null);
+          }}
+          post={post}
+          author={author}
+          isOwner={isOwner}
+          onShare={handleShare}
+          highlightCommentId={highlightComment?.id ?? null}
+          focusSeq={highlightComment?.seq ?? null}
+        />
+      ) : null}
 
-      {isOwner ? (
-        <>
-          <CreatePostModal
-            open={editOpen}
-            onOpenChange={setEditOpen}
-            editingPost={post}
-          />
-          <ConfirmDialog
-            open={deleteOpen}
-            onOpenChange={setDeleteOpen}
-            title="Xóa bài viết này?"
-            description="Bài viết cùng toàn bộ ảnh/video đính kèm sẽ bị xóa vĩnh viễn và không thể khôi phục."
-            confirmLabel="Xóa bài viết"
-            loading={deleting}
-            onConfirm={handleConfirmDelete}
-          />
-        </>
+      {isOwner && editOpen ? (
+        <CreatePostModal
+          open={editOpen}
+          onOpenChange={setEditOpen}
+          editingPost={post}
+        />
+      ) : null}
+
+      {isOwner && deleteOpen ? (
+        <ConfirmDialog
+          open={deleteOpen}
+          onOpenChange={setDeleteOpen}
+          title="Xóa bài viết này?"
+          description="Bài viết cùng toàn bộ ảnh/video đính kèm sẽ bị xóa vĩnh viễn và không thể khôi phục."
+          confirmLabel="Xóa bài viết"
+          loading={deleting}
+          onConfirm={handleConfirmDelete}
+        />
       ) : null}
     </>
   );

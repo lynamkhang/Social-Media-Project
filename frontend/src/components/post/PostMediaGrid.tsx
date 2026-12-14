@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { PostMediaItem } from "@/types/post";
 import { cn } from "@/lib/utils";
@@ -9,7 +9,12 @@ interface PostMediaGridProps {
   media: PostMediaItem[];
 }
 
-export function PostMediaGrid({ media }: PostMediaGridProps) {
+const toPreviewUrl = (url: string) =>
+  url.includes("res.cloudinary.com/")
+    ? url.replace(/\/image\/upload\/(?=v\d+\/)/, "/image/upload/f_auto,q_auto,w_960/")
+    : url;
+
+function PostMediaGridBase({ media }: PostMediaGridProps) {
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
   if (media.length === 0) return null;
@@ -57,7 +62,7 @@ export function PostMediaGrid({ media }: PostMediaGridProps) {
         )}
       >
         <img
-          src={item.url}
+          src={toPreviewUrl(item.url)}
           alt={`Ảnh đính kèm ${index + 1}`}
           loading="lazy"
           decoding="async"
@@ -104,15 +109,15 @@ export function PostMediaGrid({ media }: PostMediaGridProps) {
               : visibleMedia.map((m, i) => renderTile(m, i, "aspect-[4/3]"))}
       </div>
 
-      <Dialog
-        open={lightboxIndex !== null}
-        onOpenChange={(open) => {
-          if (!open) setLightboxIndex(null);
-        }}
-      >
-        <DialogContent className="max-w-4xl border-border/40 bg-slate-950/95 p-2 sm:p-4 text-white">
-          <DialogTitle className="sr-only">Xem chi tiết phương tiện</DialogTitle>
-          {activeItem ? (
+      {activeItem !== null ? (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setLightboxIndex(null);
+          }}
+        >
+          <DialogContent className="max-w-4xl border-border/40 bg-slate-950/95 p-2 sm:p-4 text-white">
+            <DialogTitle className="sr-only">Xem chi tiết phương tiện</DialogTitle>
             <div className="relative flex items-center justify-center">
               {activeItem.type === "video" ? (
                 <video
@@ -161,9 +166,11 @@ export function PostMediaGrid({ media }: PostMediaGridProps) {
                 </>
               ) : null}
             </div>
-          ) : null}
-        </DialogContent>
-      </Dialog>
+          </DialogContent>
+        </Dialog>
+      ) : null}
     </>
   );
 }
+
+export const PostMediaGrid = memo(PostMediaGridBase);
