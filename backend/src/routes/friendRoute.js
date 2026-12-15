@@ -3,6 +3,7 @@ import {
   sendFriendRequest,
   acceptFriendRequest,
   declineFriendRequest,
+  cancelFriendRequest,
   getAllFriends,
   getFriendRequests,
   getFriendSuggestion,
@@ -16,6 +17,7 @@ const friendRequestRateLimit = createRateLimit(30, 15 * 60 * 1000);
 router.post("/requests", friendRequestRateLimit, sendFriendRequest);
 router.post("/requests/:requestId/accept", acceptFriendRequest);
 router.post("/requests/:requestId/decline", declineFriendRequest);
+router.delete("/requests/:requestId", cancelFriendRequest);
 
 router.get("/", getAllFriends);
 router.get("/requests", getFriendRequests);

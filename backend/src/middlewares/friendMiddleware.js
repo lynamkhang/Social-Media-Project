@@ -1,6 +1,7 @@
 import Conversation from "../models/Conversation.js";
 import {
   findNonFriendIds,
+  getBlockedUserIdsBidirectional,
   isValidObjectIdString,
 } from "../utils/friendHelper.js";
 
@@ -52,7 +53,18 @@ export const createCheckFriendship =
         .json({ message: "Không thể tự thêm chính mình vào danh sách" });
     }
 
-    const notFriends = await findNonFriendIds(me, targetIds);
+    const [notFriends, blockedIds] = await Promise.all([
+      findNonFriendIds(me, targetIds),
+      getBlockedUserIdsBidirectional(me),
+    ]);
+    const blockedSet = new Set(blockedIds);
+    const blockedTargets = targetIds.filter((id) => blockedSet.has(id));
+
+    if (blockedTargets.length > 0) {
+      return res.status(403).json({
+        message: "Không thể tương tác với người dùng đã bị chặn",
+      });
+    }
 
     if (notFriends.length > 0) {
       return res.status(403).json({

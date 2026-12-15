@@ -2,7 +2,12 @@ import mongoose from "mongoose";
 import Friend from "../models/Friend.js";
 import User from "../models/User.js";
 import FriendRequest from "../models/FriendRequest.js";
-import { isValidObjectIdString, toPair } from "../utils/friendHelper.js";
+import {
+  getBlockedUserIdsBidirectional,
+  isBlockedBetween,
+  isValidObjectIdString,
+  toPair,
+} from "../utils/friendHelper.js";
 import { io, refreshUserPresence } from "../socket/index.js";
 import { notifyUser } from "../utils/notificationHelper.js";
 
@@ -37,6 +42,12 @@ export const sendFriendRequest = async (req, res) => {
   const userExists = await User.exists({ _id: to });
   if (!userExists) {
     return res.status(404).json({ message: "Người dùng không tồn tại" });
+  }
+
+  if (await isBlockedBetween(from, to)) {
+    return res
+      .status(403)
+      .json({ message: "Không thể gửi lời mời kết bạn cho người dùng này" });
   }
 
   const [userA, userB] = toPair(from, to);
@@ -175,6 +186,35 @@ export const declineFriendRequest = async (req, res) => {
   return res.sendStatus(204);
 };
 
+export const cancelFriendRequest = async (req, res) => {
+  const { requestId } = req.params;
+  const userId = req.user._id;
+
+  if (!isValidObjectIdString(requestId)) {
+    return res.status(400).json({ message: "ID lời mời không hợp lệ" });
+  }
+
+  const request = await FriendRequest.findOneAndDelete({
+    _id: requestId,
+    from: userId,
+  }).lean();
+
+  if (!request) {
+    const exists = await FriendRequest.exists({ _id: requestId });
+    return res.status(exists ? 403 : 404).json({
+      message: exists
+        ? "Bạn không có quyền thu hồi lời mời này"
+        : "Không tìm thấy lời mời kết bạn",
+    });
+  }
+
+  io.to(request.to.toString()).emit("friend-request-cancelled", {
+    requestId: request._id.toString(),
+  });
+
+  return res.sendStatus(204);
+};
+
 export const getAllFriends = async (req, res) => {
   const userId = req.user._id.toString();
 
@@ -223,15 +263,17 @@ export const getFriendSuggestion = async (req, res) => {
   const userIdStr = userId.toString();
   const limit = Math.min(Math.max(Number(req.query.limit) || 10, 1), 50);
 
-  const [friendships, pendingRequests, currentUser] = await Promise.all([
-    Friend.find({ $or: [{ userA: userId }, { userB: userId }] })
-      .select("userA userB")
-      .lean(),
-    FriendRequest.find({ $or: [{ from: userId }, { to: userId }] })
-      .select("from to")
-      .lean(),
-    User.findById(userId).select("interests location").lean(),
-  ]);
+  const [friendships, pendingRequests, currentUser, blockedIds] =
+    await Promise.all([
+      Friend.find({ $or: [{ userA: userId }, { userB: userId }] })
+        .select("userA userB")
+        .lean(),
+      FriendRequest.find({ $or: [{ from: userId }, { to: userId }] })
+        .select("from to")
+        .lean(),
+      User.findById(userId).select("interests location").lean(),
+      getBlockedUserIdsBidirectional(userId),
+    ]);
 
   const myFriendIds = friendships.map((f) =>
     f.userA.toString() === userIdStr
@@ -243,7 +285,12 @@ export const getFriendSuggestion = async (req, res) => {
     r.from.toString() === userIdStr ? r.to.toString() : r.from.toString(),
   );
 
-  const excludedIds = new Set([userIdStr, ...myFriendIds, ...pendingIds]);
+  const excludedIds = new Set([
+    userIdStr,
+    ...myFriendIds,
+    ...pendingIds,
+    ...blockedIds,
+  ]);
   const excludedObjectIds = Array.from(excludedIds).map(
     (id) => new mongoose.Types.ObjectId(id),
   );

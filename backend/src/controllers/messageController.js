@@ -5,7 +5,11 @@ import {
   findOrCreateDirectConversation,
   updateConversationAfterCreateMessage,
 } from "../utils/messageHelper.js";
-import { isFriend, isValidObjectIdString } from "../utils/friendHelper.js";
+import {
+  isBlockedBetween,
+  isFriend,
+  isValidObjectIdString,
+} from "../utils/friendHelper.js";
 import {
   cleanupTempFiles,
   destroyCloudinaryMedia,
@@ -232,6 +236,7 @@ export const sendDirectMessage = async (req, res) => {
 
     if (
       !otherParticipant ||
+      (await isBlockedBetween(senderId, otherParticipant.userId)) ||
       !(await isFriend(senderId, otherParticipant.userId))
     ) {
       return res

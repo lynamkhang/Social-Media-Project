@@ -8,6 +8,7 @@ import { findOrCreateDirectConversation } from "../utils/messageHelper.js";
 import { isValidObjectIdString } from "../utils/friendHelper.js";
 import { buildCursor, parseCursorFilter } from "../utils/pagination.js";
 import { notifyUser } from "../utils/notificationHelper.js";
+import { destroyCloudinaryMedia } from "../utils/mediaHelper.js";
 import { MAX_GROUP_MEMBERS } from "../middlewares/friendMiddleware.js";
 
 const MAX_GROUP_NAME_LENGTH = 100;
@@ -533,7 +534,16 @@ export const removeGroupMember = async (req, res) => {
       participants: { $size: 0 },
     });
     if (deleted.deletedCount > 0) {
+      const messagesWithMedia = await Message.find({
+        conversationId,
+        "media.0": { $exists: true },
+      })
+        .select("media")
+        .lean();
+      const groupMedia = messagesWithMedia.flatMap((m) => m.media || []);
+
       await Promise.all([
+        destroyCloudinaryMedia(groupMedia),
         Message.deleteMany({ conversationId }),
         Notification.deleteMany({
           conversationId,

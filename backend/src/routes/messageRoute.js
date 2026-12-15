@@ -10,20 +10,11 @@ import {
   checkDirectMessageFriendship,
   checkGroupMembership,
 } from "../middlewares/friendMiddleware.js";
-import upload from "../middlewares/multer.js";
+import upload, { cleanupOnFinish } from "../middlewares/multer.js";
 import { createRateLimit } from "../middlewares/rateLimit.js";
-import { cleanupTempFiles } from "../utils/mediaHelper.js";
 
 const router = express.Router();
 const messageRateLimit = createRateLimit(120, 60 * 1000);
-
-// Ensure temp files are cleaned up even if downstream auth/friendship middleware rejects
-const cleanupOnFinish = (req, res, next) => {
-  res.on("finish", () => {
-    if (req.files?.length) void cleanupTempFiles(req.files);
-  });
-  next();
-};
 
 router.post(
   "/direct",

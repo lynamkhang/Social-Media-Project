@@ -3,7 +3,10 @@ import http from "http";
 import express from "express";
 import { socketAuthMiddleware } from "../middlewares/socketMiddleware.js";
 import Conversation from "../models/Conversation.js";
-import { getFriendIds } from "../utils/friendHelper.js";
+import {
+  getBlockedUserIdsBidirectional,
+  getFriendIds,
+} from "../utils/friendHelper.js";
 
 const app = express();
 const server = http.createServer(app);
@@ -23,13 +26,15 @@ const onlineUsers = new Map();
 const onlineContactsCache = new Map();
 
 const getVisibleContactIds = async (userId) => {
-  const [friendIds, conversations] = await Promise.all([
+  const [friendIds, conversations, blockedIds] = await Promise.all([
     getFriendIds(userId),
     Conversation.find({ "participants.userId": userId })
       .select("participants.userId")
       .lean(),
+    getBlockedUserIdsBidirectional(userId),
   ]);
 
+  const blockedSet = new Set(blockedIds);
   const contacts = new Set(friendIds);
   for (const convo of conversations) {
     for (const p of convo.participants || []) {
@@ -37,6 +42,7 @@ const getVisibleContactIds = async (userId) => {
       if (id && id !== userId) contacts.add(id);
     }
   }
+  for (const bid of blockedSet) contacts.delete(bid);
   contacts.delete(userId);
   return contacts;
 };
