@@ -42,6 +42,12 @@ import {
 } from "./controllers/userController.js";
 import { changePassword } from "./controllers/authController.js";
 import { cancelFriendRequest } from "./controllers/friendController.js";
+import {
+  buildRankedCursor,
+  parseRankedCursor,
+  rankFeedPosts,
+  scorePost,
+} from "./utils/feedRanker.js";
 
 test("isValidObjectIdString rejects 12-char strings and non-hex values", () => {
   assert.equal(isValidObjectIdString("507f1f77bcf86cd799439011"), true);
@@ -581,4 +587,117 @@ test("changePassword and deleteAccount reject invalid payloads before DB access"
   const r6 = makeRes();
   await deleteAccount({ body: { password: 123456 }, user }, r6);
   assert.equal(r6.statusCode, 400);
+});
+
+test("feedRanker cursor roundtrip, validation, scoring, time decay, boosts, and lossless author diversity", () => {
+  const nowMs = 1_765_771_200_000;
+
+  // 1. Cursor roundtrip & invalid rejection
+  const cursor = buildRankedCursor(nowMs, 15);
+  assert.equal(cursor, `r:${nowMs}:15`);
+  assert.deepEqual(parseRankedCursor(cursor), { asOfMs: nowMs, offset: 15 });
+
+  assert.equal(parseRankedCursor("r:notanumber:0"), null);
+  assert.equal(parseRankedCursor(`r:${nowMs}:-1`), null);
+  assert.equal(parseRankedCursor(`r:${nowMs}:200`), null);
+  assert.equal(parseRankedCursor(`r:${nowMs}:201`), null);
+  assert.equal(parseRankedCursor(`r:${nowMs}:200+`), null);
+  assert.equal(parseRankedCursor("r:0:0"), null);
+  assert.equal(parseRankedCursor("2026-01-01T00:00:00.000Z|507f1f77bcf86cd799439011"), null);
+  assert.equal(parseRankedCursor(null), null);
+  assert.equal(parseRankedCursor(""), null);
+
+  const baseCtx = {
+    nowMs,
+    viewerId: "viewer1",
+    friendIdSet: new Set(["friend1"]),
+    interestSet: new Set(["react", "nodejs"]),
+  };
+
+  // 2. Clock skew (createdAt 1h in the future) clamps ageHours to 0 -> finite positive score
+  const futurePost = {
+    _id: "p_future",
+    userId: "stranger1",
+    createdAt: new Date(nowMs + 3_600_000),
+    likesCount: 2,
+    commentsCount: 1,
+    sharesCount: 0,
+    tags: [],
+  };
+  const nowPost = {
+    ...futurePost,
+    _id: "p_now",
+    createdAt: new Date(nowMs),
+  };
+  const futureScore = scorePost(futurePost, baseCtx);
+  assert.equal(Number.isFinite(futureScore), true);
+  assert.ok(futureScore > 0);
+  assert.equal(futureScore, scorePost(nowPost, baseCtx));
+
+  // 3. Friend (1.8x) + case-insensitive/whitespace-padded interest boost (1.25x) vs stranger
+  const strangerPost = {
+    _id: "p_stranger",
+    userId: "stranger1",
+    createdAt: new Date(nowMs - 3_600_000),
+    likesCount: 5,
+    commentsCount: 2,
+    sharesCount: 1,
+    tags: ["cooking"],
+  };
+  const friendInterestPost = {
+    ...strangerPost,
+    _id: "p_friend",
+    userId: { _id: "friend1" },
+    tags: ["  ReAcT  ", null, 123],
+  };
+  const strangerScore = scorePost(strangerPost, baseCtx);
+  const friendInterestScore = scorePost(friendInterestPost, baseCtx);
+  assert.ok(friendInterestScore > strangerScore * 2);
+
+  // 4. Fresh post (1h old) beats stale post (72h old) with identical engagement
+  const freshPost = {
+    _id: "p_fresh",
+    userId: "stranger1",
+    createdAt: new Date(nowMs - 1 * 3_600_000),
+    likesCount: 10,
+    commentsCount: 3,
+    sharesCount: 1,
+    tags: [],
+  };
+  const stalePost = {
+    ...freshPost,
+    _id: "p_stale",
+    createdAt: new Date(nowMs - 72 * 3_600_000),
+  };
+  assert.ok(scorePost(freshPost, baseCtx) > scorePost(stalePost, baseCtx));
+
+  // 5. Own post (1.2x) beats identical stranger post & missing counts/tags default cleanly
+  const minimalStranger = {
+    _id: "p_min_stranger",
+    userId: "stranger2",
+    createdAt: new Date(nowMs - 2 * 3_600_000),
+  };
+  const minimalOwn = {
+    _id: "p_min_own",
+    userId: "viewer1",
+    createdAt: new Date(nowMs - 2 * 3_600_000),
+  };
+  const minStrangerScore = scorePost(minimalStranger, baseCtx);
+  const minOwnScore = scorePost(minimalOwn, baseCtx);
+  assert.equal(Number.isFinite(minStrangerScore), true);
+  assert.ok(Math.abs(minOwnScore / minStrangerScore - 1.2) < 1e-9);
+
+  // 6. Author diversity spreads consecutive posts without losing any item
+  const diversityInput = [
+    { _id: "a1", userId: "authorA", createdAt: new Date(nowMs - 3_600_000), likesCount: 50 },
+    { _id: "a2", userId: "authorA", createdAt: new Date(nowMs - 3_600_000), likesCount: 40 },
+    { _id: "a3", userId: "authorA", createdAt: new Date(nowMs - 3_600_000), likesCount: 30 },
+    { _id: "b1", userId: "authorB", createdAt: new Date(nowMs - 3_600_000), likesCount: 5 },
+  ];
+  const ranked = rankFeedPosts(diversityInput, baseCtx);
+  assert.equal(ranked.length, 4);
+  assert.deepEqual(
+    ranked.map((p) => p._id),
+    ["a1", "b1", "a2", "a3"],
+  );
 });
