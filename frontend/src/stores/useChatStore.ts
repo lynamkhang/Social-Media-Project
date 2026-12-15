@@ -208,9 +208,6 @@ export const useChatStore = create<ChatState>()(
       convoLoading: false,
       messageLoading: false,
 
-      setActiveConversation: (id) =>
-        set({ activeConversationId: id, replyingTo: null }),
-      setDraftConversation: (convo) => set({ draftConversation: convo }),
       setReplyingTo: (message) => set({ replyingTo: message }),
       openChatDock: (convo) => {
         const isDesktop =

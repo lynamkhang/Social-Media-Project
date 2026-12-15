@@ -1,9 +1,9 @@
 import { create } from "zustand";
 import { toast } from "sonner";
 import { postService, type FeedSort } from "@/services/postService";
+import type { ReactionType } from "@/lib/utils";
 import { useAuthStore } from "./useAuthStore";
 import type {
-  CommentReactionType,
   CreatePostPayload,
   Post,
   PostAuthor,
@@ -83,7 +83,7 @@ interface PostState {
   reactComment: (
     postId: string,
     commentId: string,
-    reaction: CommentReactionType | null,
+    reaction: ReactionType | null,
   ) => Promise<void>;
   deleteComment: (postId: string, commentId: string) => Promise<void>;
   sharePost: (postId: string) => Promise<void>;
@@ -97,8 +97,8 @@ const reactSeq: Record<string, number> = {};
 const reactBaseline: Record<
   string,
   {
-    reactions: Partial<Record<CommentReactionType, number>>;
-    myReaction: CommentReactionType | null;
+    reactions: Partial<Record<ReactionType, number>>;
+    myReaction: ReactionType | null;
   }
 > = {};
 let focusCounter = 0;
@@ -134,11 +134,11 @@ const saveHiddenCommentIds = (map: Record<string, boolean>) => {
 
 const applyOptimisticReaction = (
   comment: PostComment,
-  nextReaction: CommentReactionType | null,
+  nextReaction: ReactionType | null,
 ): PostComment => {
   const prevReaction = comment.myReaction ?? null;
   if (prevReaction === nextReaction) return comment;
-  const counts: Partial<Record<CommentReactionType, number>> = {
+  const counts: Partial<Record<ReactionType, number>> = {
     ...(comment.reactions ?? {}),
   };
   if (prevReaction) {

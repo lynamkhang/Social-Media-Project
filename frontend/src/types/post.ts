@@ -1,3 +1,5 @@
+import type { ReactionType } from "@/lib/utils";
+
 export type PostVisibility = "public" | "friends" | "private";
 
 export interface PostAuthor {
@@ -44,14 +46,6 @@ export interface CreatePostPayload {
   location: string;
 }
 
-export type CommentReactionType =
-  | "like"
-  | "love"
-  | "haha"
-  | "wow"
-  | "sad"
-  | "angry";
-
 export interface PostComment {
   _id: string;
   author: PostAuthor;
@@ -63,8 +57,8 @@ export interface PostComment {
     username?: string;
     fullName: string;
   } | null;
-  reactions?: Partial<Record<CommentReactionType, number>>;
-  myReaction?: CommentReactionType | null;
+  reactions?: Partial<Record<ReactionType, number>>;
+  myReaction?: ReactionType | null;
   isHidden?: boolean;
   editedAt?: string | null;
   createdAt: string;

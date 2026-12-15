@@ -14,6 +14,30 @@ interface FetchMessageProps {
 
 const pageLimit = 50;
 
+const postChatMessage = async (
+  endpoint: string,
+  fields: Record<string, string | undefined>,
+  files?: File[],
+): Promise<Message> => {
+  if (files && files.length > 0) {
+    const formData = new FormData();
+    for (const [k, v] of Object.entries(fields)) {
+      if (v !== undefined) formData.append(k, v);
+    }
+    for (const file of files) formData.append("media", file);
+    const res = await api.post(endpoint, formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+    });
+    return res.data.data;
+  }
+
+  const body = Object.fromEntries(
+    Object.entries(fields).filter(([, v]) => v !== undefined),
+  );
+  const res = await api.post(endpoint, body);
+  return res.data.data;
+};
+
 export const chatService = {
   async fetchConversations(): Promise<ConversationResponse> {
     const res = await api.get("/conversations");
@@ -42,30 +66,17 @@ export const chatService = {
     replyToId?: string,
     clientMessageId?: string,
   ): Promise<Message> {
-    if (files && files.length > 0) {
-      const formData = new FormData();
-      formData.append("recipientId", recipientId);
-      formData.append("content", content);
-      if (conversationId) formData.append("conversationId", conversationId);
-      if (replyToId) formData.append("replyToId", replyToId);
-      if (clientMessageId) formData.append("clientMessageId", clientMessageId);
-      for (const file of files) {
-        formData.append("media", file);
-      }
-      const res = await api.post("/messages/direct", formData, {
-        headers: { "Content-Type": "multipart/form-data" },
-      });
-      return res.data.data;
-    }
-
-    const res = await api.post("/messages/direct", {
-      recipientId,
-      content,
-      conversationId,
-      ...(replyToId ? { replyToId } : {}),
-      ...(clientMessageId ? { clientMessageId } : {}),
-    });
-    return res.data.data;
+    return postChatMessage(
+      "/messages/direct",
+      {
+        recipientId,
+        content,
+        conversationId,
+        replyToId,
+        clientMessageId,
+      },
+      files,
+    );
   },
 
   async sendGroupMessage(
@@ -75,28 +86,16 @@ export const chatService = {
     replyToId?: string,
     clientMessageId?: string,
   ): Promise<Message> {
-    if (files && files.length > 0) {
-      const formData = new FormData();
-      formData.append("conversationId", conversationId);
-      formData.append("content", content);
-      if (replyToId) formData.append("replyToId", replyToId);
-      if (clientMessageId) formData.append("clientMessageId", clientMessageId);
-      for (const file of files) {
-        formData.append("media", file);
-      }
-      const res = await api.post("/messages/group", formData, {
-        headers: { "Content-Type": "multipart/form-data" },
-      });
-      return res.data.data;
-    }
-
-    const res = await api.post("/messages/group", {
-      conversationId,
-      content,
-      ...(replyToId ? { replyToId } : {}),
-      ...(clientMessageId ? { clientMessageId } : {}),
-    });
-    return res.data.data;
+    return postChatMessage(
+      "/messages/group",
+      {
+        conversationId,
+        content,
+        replyToId,
+        clientMessageId,
+      },
+      files,
+    );
   },
 
   async reactMessage(

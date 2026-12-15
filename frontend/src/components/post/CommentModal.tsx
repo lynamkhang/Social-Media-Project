@@ -33,7 +33,6 @@ import { toast } from "sonner";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { usePostStore } from "@/stores/usePostStore";
 import type {
-  CommentReactionType,
   Post,
   PostAuthor,
   PostComment,
@@ -47,6 +46,7 @@ import {
   isOversizedMediaFile,
   normalizeMediaFile,
   REACTION_OPTIONS,
+  type ReactionType,
 } from "@/lib/utils";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -78,7 +78,7 @@ const VISIBILITY_META: Record<
 
 const REACTION_MAP = Object.fromEntries(
   REACTION_OPTIONS.map((r) => [r.type, r]),
-) as Record<CommentReactionType, (typeof REACTION_OPTIONS)[number]>;
+) as Record<ReactionType, (typeof REACTION_OPTIONS)[number]>;
 
 const EMPTY_COMMENTS: PostComment[] = [];
 const EMPTY_MEDIA: PostMediaItem[] = [];
@@ -105,7 +105,7 @@ interface CommentItemProps {
   onUnhide: (commentId: string) => void;
   onReport: () => void;
   onReply: (comment: PostComment) => void;
-  onReact: (commentId: string, reaction: CommentReactionType | null) => void;
+  onReact: (commentId: string, reaction: ReactionType | null) => void;
   onPreviewImage: (url: string) => void;
   onNavigateProfile: () => void;
 }
@@ -921,7 +921,7 @@ export function CommentModal({
   );
 
   const handleReactComment = useCallback(
-    (commentId: string, reaction: CommentReactionType | null) => {
+    (commentId: string, reaction: ReactionType | null) => {
       void reactComment(post._id, commentId, reaction);
     },
     [reactComment, post._id],

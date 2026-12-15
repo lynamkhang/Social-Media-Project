@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { toast } from "sonner";
-import { friendService } from "@/services/friendService";
+import api from "@/lib/axios";
 import type { FriendState } from "@/types/friend";
 import { extractApiErrorMessage } from "@/lib/utils";
 import { useAuthStore } from "./useAuthStore";
@@ -18,8 +18,8 @@ export const useFriendStore = create<FriendState>((set, get) => ({
   fetchFriends: async () => {
     try {
       set({ loading: true, friendsLoading: true });
-      const friends = await friendService.getAllFriends();
-      set({ friends: friends ?? [] });
+      const { data } = await api.get("/friends");
+      set({ friends: data.friends ?? [] });
     } catch (error) {
       console.error("Fetch friends error:", error);
       toast.error("Không thể tải danh sách bạn bè");
@@ -34,8 +34,8 @@ export const useFriendStore = create<FriendState>((set, get) => ({
   fetchRequests: async () => {
     try {
       set({ loading: true, requestsLoading: true });
-      const { sent, received } = await friendService.getFriendRequests();
-      set({ sentRequests: sent ?? [], receivedRequests: received ?? [] });
+      const { data } = await api.get("/friends/requests");
+      set({ sentRequests: data.sent ?? [], receivedRequests: data.received ?? [] });
     } catch (error) {
       console.error("Fetch requests error:", error);
       toast.error("Không thể tải lời mời kết bạn");
@@ -50,8 +50,10 @@ export const useFriendStore = create<FriendState>((set, get) => ({
   fetchSuggestions: async () => {
     try {
       set({ loading: true, suggestionsLoading: true });
-      const suggestions = await friendService.getSuggestions();
-      set({ suggestions: suggestions ?? [] });
+      const { data } = await api.get("/friends/suggestions", {
+        params: { limit: 10 },
+      });
+      set({ suggestions: data.suggestions ?? [] });
     } catch (error) {
       console.error("Fetch suggestions error:", error);
       toast.error("Không thể tải gợi ý bạn bè");
@@ -65,7 +67,9 @@ export const useFriendStore = create<FriendState>((set, get) => ({
 
   sendRequest: async (toUserId, message) => {
     try {
-      const { request } = await friendService.sendRequest(toUserId, message);
+      const {
+        data: { request },
+      } = await api.post("/friends/requests", { to: toUserId, message });
       set({
         suggestions: get().suggestions.filter((u) => u._id !== toUserId),
         sentRequests: [request, ...get().sentRequests],
@@ -79,7 +83,9 @@ export const useFriendStore = create<FriendState>((set, get) => ({
 
   acceptRequest: async (requestId) => {
     try {
-      const { newFriend } = await friendService.acceptRequest(requestId);
+      const {
+        data: { newFriend },
+      } = await api.post(`/friends/requests/${requestId}/accept`);
       set({
         receivedRequests: get().receivedRequests.filter(
           (r) => r._id !== requestId,
@@ -95,7 +101,7 @@ export const useFriendStore = create<FriendState>((set, get) => ({
 
   declineRequest: async (requestId) => {
     try {
-      await friendService.declineRequest(requestId);
+      await api.post(`/friends/requests/${requestId}/decline`);
       set({
         receivedRequests: get().receivedRequests.filter(
           (r) => r._id !== requestId,
@@ -110,7 +116,7 @@ export const useFriendStore = create<FriendState>((set, get) => ({
 
   cancelRequest: async (requestId) => {
     try {
-      await friendService.cancelRequest(requestId);
+      await api.delete(`/friends/requests/${requestId}`);
       set({
         sentRequests: get().sentRequests.filter((r) => r._id !== requestId),
       });
@@ -123,7 +129,7 @@ export const useFriendStore = create<FriendState>((set, get) => ({
 
   unfriend: async (friendId) => {
     try {
-      await friendService.unfriend(friendId);
+      await api.delete(`/friends/${friendId}`);
       set({
         friends: get().friends.filter((f) => f._id !== friendId),
       });

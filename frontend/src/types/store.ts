@@ -52,8 +52,6 @@ export interface ChatState {
   messageLoading: boolean;
   reset: () => void;
 
-  setActiveConversation: (id: string | null) => void;
-  setDraftConversation: (convo: Conversation | null) => void;
   setReplyingTo: (message: Message | null) => void;
   openChatDock: (convo?: Conversation) => boolean;
   openDirectChat: (target: {

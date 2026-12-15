@@ -1,6 +1,6 @@
 import api from "@/lib/axios";
+import type { ReactionType } from "@/lib/utils";
 import type {
-  CommentReactionType,
   CreatePostPayload,
   Post,
   PostComment,
@@ -156,10 +156,10 @@ export const postService = {
   async reactComment(
     postId: string,
     commentId: string,
-    reaction: CommentReactionType | null,
+    reaction: ReactionType | null,
   ): Promise<{
-    reactions: Partial<Record<CommentReactionType, number>>;
-    myReaction: CommentReactionType | null;
+    reactions: Partial<Record<ReactionType, number>>;
+    myReaction: ReactionType | null;
   }> {
     const res = await api.post(
       `/posts/${postId}/comments/${commentId}/react`,
