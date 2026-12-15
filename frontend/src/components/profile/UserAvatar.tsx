@@ -1,5 +1,5 @@
+import { useState } from "react";
 import { cn } from "@/lib/utils";
-import { Avatar, AvatarFallback, AvatarImage } from "../ui/avatar";
 
 interface IUserAvatarProps {
   type: "topbar" | "sidebar" | "chat" | "profile" | "card";
@@ -24,19 +24,29 @@ const getInitials = (raw: string) => {
 };
 
 const UserAvatar = ({ type, name, avatarUrl, className }: IUserAvatarProps) => {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const displayName = name?.trim() || "UITSocial";
+  const showImage = Boolean(avatarUrl && failedUrl !== avatarUrl);
 
   return (
-    <Avatar className={cn(SIZE_CLASSES[type], className)}>
-      <AvatarImage
-        src={avatarUrl}
-        alt={displayName}
-        className="object-cover"
-      />
-      <AvatarFallback className="bg-primary/12 font-semibold text-primary">
-        {getInitials(displayName)}
-      </AvatarFallback>
-    </Avatar>
+    <span
+      className={cn(
+        "relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary/12 font-semibold text-primary select-none",
+        SIZE_CLASSES[type],
+        className,
+      )}
+    >
+      {showImage ? (
+        <img
+          src={avatarUrl}
+          alt={displayName}
+          onError={() => setFailedUrl(avatarUrl ?? null)}
+          className="aspect-square size-full object-cover"
+        />
+      ) : (
+        getInitials(displayName)
+      )}
+    </span>
   );
 };
 
