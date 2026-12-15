@@ -2,7 +2,6 @@ import express from "express";
 import mongoose from "mongoose";
 import cookieParser from "cookie-parser";
 import cors from "cors";
-import { connectDB } from "./libs/db.js";
 import authRoute from "./routes/authRoute.js";
 import userRoute from "./routes/userRoute.js";
 import friendRoute from "./routes/friendRoute.js";
@@ -127,8 +126,18 @@ setInterval(() => {
   void cleanupStaleUploads();
 }, 30 * 60 * 1000).unref();
 
-connectDB().then(() => {
-  server.listen(PORT, () => {
-    console.log(`server started ${PORT}`);
+mongoose
+  .connect(process.env.MONGODB_CONNECTIONSTRING, {
+    serverSelectionTimeoutMS: 10_000,
+    maxPoolSize: 20,
+  })
+  .then(() => {
+    console.log("DB Connected!");
+    server.listen(PORT, () => {
+      console.log(`server started ${PORT}`);
+    });
+  })
+  .catch((error) => {
+    console.error("Failed to connect to MongoDB:", error);
+    process.exit(1);
   });
-});

@@ -12,7 +12,7 @@ export const MAX_GROUP_MEMBERS = 100;
  * Only direct-message routes should pass `allowExistingConversation: true`
  * (where sendDirectMessage verifies the real other participant itself).
  */
-export const createCheckFriendship =
+const createCheckFriendship =
   ({ allowExistingConversation = false } = {}) =>
   async (req, res, next) => {
     const me = req.user._id.toString();

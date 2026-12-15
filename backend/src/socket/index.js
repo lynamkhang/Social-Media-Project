@@ -1,7 +1,7 @@
 import { Server } from "socket.io";
 import http from "http";
 import express from "express";
-import { socketAuthMiddleware } from "../middlewares/socketMiddleware.js";
+import { verifyUserFromToken } from "../middlewares/authMiddleware.js";
 import Conversation from "../models/Conversation.js";
 import {
   getBlockedUserIdsBidirectional,
@@ -18,7 +18,21 @@ const io = new Server(server, {
   },
 });
 
-io.use(socketAuthMiddleware);
+io.use(async (socket, next) => {
+  try {
+    const token = socket.handshake.auth?.token;
+    if (!token) return next(new Error("Unauthorized - Token không tồn tại"));
+    const user = await verifyUserFromToken(token);
+    if (!user) return next(new Error("User không tồn tại"));
+    socket.user = user;
+    return next();
+  } catch (error) {
+    if (error?.name !== "TokenExpiredError") {
+      console.error("Lỗi khi verify JWT trong socketMiddleware", error);
+    }
+    return next(new Error("Unauthorized"));
+  }
+});
 
 // userId -> Set<socketId> so closing one tab keeps other tabs online
 const onlineUsers = new Map();
