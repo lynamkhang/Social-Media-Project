@@ -113,7 +113,7 @@ const HomePage = () => {
 
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [hasMore, fetchMorePosts]);
+  }, [hasMore, posts.length, fetchMorePosts]);
 
   useEffect(() => {
     if (!focusTarget || loading) return;
