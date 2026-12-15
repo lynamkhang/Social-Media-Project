@@ -1,19 +1,153 @@
-import { useEffect, useMemo } from "react";
+import { memo, useEffect, useMemo } from "react";
 import { MessageCircle } from "lucide-react";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useChatStore } from "@/stores/useChatStore";
 import { useFriendStore } from "@/stores/useFriendStore";
+import { useSocketStore } from "@/stores/useSocketStore";
 import type { Conversation } from "@/types/chat";
+import { cn, formatOnlineTime } from "@/lib/utils";
 import { Skeleton } from "../ui/skeleton";
-import DirectMessageCard from "./DirectMessageCard";
-import GroupChatCard from "./GroupChatCard";
+import UserAvatar from "../profile/UserAvatar";
+import GroupChatAvatar from "./GroupChatAvatar";
+import StatusBadge from "./StatusBadge";
+import UnreadCountBadge from "./UnreadCountBadge";
+
+interface ConversationRowProps {
+  convo: Conversation;
+  onSelectConversation?: () => void;
+}
+
+const ConversationRow = memo(
+  ({ convo, onSelectConversation }: ConversationRowProps) => {
+    const user = useAuthStore((s) => s.user);
+    const isActive = useChatStore((s) => s.activeConversationId === convo._id);
+    const selectConversation = useChatStore((s) => s.selectConversation);
+    const isGroup = convo.type === "group";
+    const otherUser =
+      !isGroup && user
+        ? convo.participants.find((p) => p._id !== user._id)
+        : undefined;
+    const isOnline = useSocketStore((s) =>
+      otherUser ? s.onlineUsers.includes(otherUser._id) : false,
+    );
+
+    if (!user || (!isGroup && !otherUser)) return null;
+
+    const unreadCount = convo.unreadCounts?.[user._id] ?? 0;
+    const lastMsg = convo.lastMessage;
+    const isSystem = isGroup && lastMsg?.messageType === "system";
+    const name = isGroup ? (convo.group?.name ?? "") : (otherUser?.fullName ?? "");
+    const timestamp = lastMsg?.createdAt ? new Date(lastMsg.createdAt) : undefined;
+
+    let previewText: string;
+    if (isGroup) {
+      const senderLabel =
+        lastMsg?.senderId?._id === user._id
+          ? "Bạn"
+          : (lastMsg?.senderId?.fullName ?? "");
+      previewText = !lastMsg
+        ? "Chưa có tin nhắn nào"
+        : isSystem
+          ? (lastMsg.content ?? "")
+          : senderLabel
+            ? `${senderLabel}: ${lastMsg.content ?? ""}`
+            : (lastMsg.content ?? "");
+    } else {
+      previewText = convo.isplaceholder
+        ? "Các bạn đã là bạn bè. Bắt đầu trò chuyện!"
+        : (lastMsg?.content ?? "");
+    }
+
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          selectConversation(convo);
+          onSelectConversation?.();
+        }}
+        aria-current={isActive ? "true" : undefined}
+        className={cn(
+          "group flex w-full cursor-pointer items-center gap-3 rounded-xl px-2.5 py-2.5 text-left transition-smooth outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          isActive
+            ? "bg-secondary text-foreground ring-1 ring-primary/20"
+            : "hover:bg-muted/70",
+        )}
+      >
+        <div className="relative shrink-0">
+          {isGroup ? (
+            <>
+              {unreadCount > 0 ? <UnreadCountBadge unreadCount={unreadCount} /> : null}
+              <GroupChatAvatar participants={convo.participants} type="chat" />
+            </>
+          ) : (
+            <>
+              <UserAvatar
+                type="sidebar"
+                name={name}
+                avatarUrl={otherUser?.avatarUrl ?? undefined}
+              />
+              <StatusBadge status={isOnline ? "online" : "offline"} />
+              {unreadCount > 0 ? <UnreadCountBadge unreadCount={unreadCount} /> : null}
+            </>
+          )}
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <div className="mb-0.5 flex items-center justify-between gap-2">
+            <h3
+              className={cn(
+                "truncate text-sm",
+                unreadCount > 0 || isActive
+                  ? "font-semibold text-foreground"
+                  : "font-medium text-foreground",
+              )}
+            >
+              {name}
+            </h3>
+
+            {timestamp ? (
+              <span
+                className={cn(
+                  "shrink-0 text-[11px]",
+                  unreadCount > 0
+                    ? "font-semibold text-primary"
+                    : "text-muted-foreground",
+                )}
+              >
+                {formatOnlineTime(timestamp)}
+              </span>
+            ) : null}
+          </div>
+
+          <p
+            className={cn(
+              "truncate text-xs",
+              isSystem
+                ? "italic text-muted-foreground"
+                : unreadCount > 0
+                  ? "font-medium text-foreground"
+                  : "text-muted-foreground",
+            )}
+          >
+            {previewText}
+          </p>
+        </div>
+      </button>
+    );
+  },
+);
 
 interface AllChatListProps {
   search?: string;
   filter?: "all" | "unread" | "group";
+  onSelectConversation?: () => void;
 }
 
-const AllChatList = ({ search = "", filter = "all" }: AllChatListProps) => {
+const AllChatList = ({
+  search = "",
+  filter = "all",
+  onSelectConversation,
+}: AllChatListProps) => {
   const { conversations, convoLoading, fetchConversations } = useChatStore();
   const { friends, loading: friendsLoading, fetchFriends } = useFriendStore();
   const { user } = useAuthStore();
@@ -127,13 +261,13 @@ const AllChatList = ({ search = "", filter = "all" }: AllChatListProps) => {
 
   return (
     <div className="flex-1 overflow-y-auto p-2 space-y-1">
-      {filteredConversations.map((convo) =>
-        convo.type === "group" ? (
-          <GroupChatCard key={convo._id} convo={convo} />
-        ) : (
-          <DirectMessageCard key={convo._id} convo={convo} />
-        ),
-      )}
+      {filteredConversations.map((convo) => (
+        <ConversationRow
+          key={convo._id}
+          convo={convo}
+          onSelectConversation={onSelectConversation}
+        />
+      ))}
     </div>
   );
 };

@@ -1,12 +1,11 @@
 import { useMemo, useState } from "react";
-import axios from "axios";
 import { Check, Search, UserMinus, UserPlus, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useChatStore } from "@/stores/useChatStore";
 import { useFriendStore } from "@/stores/useFriendStore";
 import type { Conversation } from "@/types/chat";
-import { cn } from "@/lib/utils";
+import { cn, extractApiErrorMessage } from "@/lib/utils";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import {
@@ -122,10 +121,7 @@ const CreateGroupModal = ({
       }
       resetAndClose();
     } catch (err) {
-      const serverMsg = axios.isAxiosError(err)
-        ? err.response?.data?.message
-        : undefined;
-      toast.error(typeof serverMsg === "string" ? serverMsg : copy.error);
+      toast.error(extractApiErrorMessage(err, copy.error));
     } finally {
       setSubmitting(false);
     }

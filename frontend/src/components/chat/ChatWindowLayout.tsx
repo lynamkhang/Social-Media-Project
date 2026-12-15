@@ -1,6 +1,5 @@
 import { useChatStore } from "@/stores/useChatStore";
 import { Skeleton } from "../ui/skeleton";
-import { SidebarInset } from "../ui/sidebar";
 import ChatWelcomeScreen from "./ChatWelcomeScreen";
 import ChatWindowHeader from "./ChatWindowHeader";
 import ChatWindowBody from "./ChatWindowBody";
@@ -46,7 +45,7 @@ const ChatWindowLayout = () => {
   }
 
   return (
-    <SidebarInset className="flex flex-1 flex-col min-h-0 overflow-hidden rounded-none md:rounded-2xl border-0 md:border border-border bg-card shadow-2xs">
+    <main className="relative flex w-full flex-1 flex-col min-h-0 overflow-hidden rounded-none md:rounded-2xl border-0 md:border border-border bg-card shadow-2xs">
       <ChatWindowHeader />
 
       <div className="flex-1 min-h-0 overflow-hidden bg-chat-canvas">
@@ -60,7 +59,7 @@ const ChatWindowLayout = () => {
       <div className="shrink-0">
         <MessageInput selectedConvo={selectedConvo} />
       </div>
-    </SidebarInset>
+    </main>
   );
 };
 

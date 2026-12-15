@@ -1,10 +1,9 @@
 import { MessageSquareText } from "lucide-react";
-import { SidebarInset } from "../ui/sidebar";
 import ChatWindowHeader from "./ChatWindowHeader";
 
 const ChatWelcomeScreen = () => {
   return (
-    <SidebarInset className="flex h-full w-full flex-col overflow-hidden rounded-none md:rounded-2xl border-0 md:border border-border bg-card">
+    <main className="relative flex h-full w-full flex-1 flex-col overflow-hidden rounded-none md:rounded-2xl border-0 md:border border-border bg-card">
       <ChatWindowHeader />
       <div className="flex flex-1 items-center justify-center bg-chat-canvas p-6">
         <div className="flex max-w-sm flex-col items-center text-center">
@@ -20,7 +19,7 @@ const ChatWelcomeScreen = () => {
           </p>
         </div>
       </div>
-    </SidebarInset>
+    </main>
   );
 };
 

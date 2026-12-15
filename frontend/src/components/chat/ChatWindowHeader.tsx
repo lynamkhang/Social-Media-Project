@@ -1,12 +1,11 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import { UserPlus } from "lucide-react";
+import { PanelLeft, UserPlus } from "lucide-react";
 import { useChatStore } from "@/stores/useChatStore";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useSocketStore } from "@/stores/useSocketStore";
 import type { Conversation } from "@/types/chat";
-import { SidebarTrigger } from "../ui/sidebar";
-import { Separator } from "../ui/separator";
+import { useChatSidebar } from "../ui/app-sidebar";
 import { Button } from "../ui/button";
 import UserAvatar from "../profile/UserAvatar";
 import StatusBadge from "./StatusBadge";
@@ -22,6 +21,7 @@ const ChatWindowHeader = ({ chat: chatProp }: { chat?: Conversation }) => {
         : undefined),
   );
   const user = useAuthStore((s) => s.user);
+  const { toggleSidebar } = useChatSidebar();
   const [addMemberOpen, setAddMemberOpen] = useState(false);
 
   const chat = chatProp ?? activeChat;
@@ -36,7 +36,16 @@ const ChatWindowHeader = ({ chat: chatProp }: { chat?: Conversation }) => {
   if (!chat) {
     return (
       <header className="md:hidden sticky top-0 z-10 flex h-14 w-full items-center gap-2 border-b border-border bg-card px-3">
-        <SidebarTrigger className="text-foreground" />
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          onClick={toggleSidebar}
+          aria-label="Mở danh sách trò chuyện"
+          className="size-7 text-foreground shrink-0"
+        >
+          <PanelLeft aria-hidden="true" />
+        </Button>
         <span className="text-sm font-semibold text-foreground">
           Danh sách trò chuyện
         </span>
@@ -53,10 +62,19 @@ const ChatWindowHeader = ({ chat: chatProp }: { chat?: Conversation }) => {
   return (
     <header className="sticky top-0 z-10 flex h-16 shrink-0 items-center border-b border-border bg-card px-3 sm:px-4">
       <div className="flex w-full items-center gap-2.5 min-w-0">
-        <SidebarTrigger className="text-foreground shrink-0" />
-        <Separator
-          orientation="vertical"
-          className="hidden sm:block data-[orientation=vertical]:h-5"
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          onClick={toggleSidebar}
+          aria-label="Đóng hoặc mở danh sách trò chuyện"
+          className="size-7 text-foreground shrink-0"
+        >
+          <PanelLeft aria-hidden="true" />
+        </Button>
+        <div
+          aria-hidden="true"
+          className="hidden sm:block h-5 w-px shrink-0 bg-border"
         />
 
         <div className="flex min-w-0 flex-1 items-center gap-3">
