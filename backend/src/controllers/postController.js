@@ -22,8 +22,15 @@ import {
   parseCursorFilter,
 } from "../utils/pagination.js";
 import { notifyUser } from "../utils/notificationHelper.js";
+import {
+  FEED_RANK_CONFIG,
+  buildRankedCursor,
+  parseRankedCursor,
+  rankFeedPosts,
+} from "../utils/feedRanker.js";
 
 const VALID_VISIBILITIES = ["public", "private", "friends"];
+const VALID_FEED_SORTS = new Set(["latest", "ranked"]);
 const MAX_CAPTION_LENGTH = 5000;
 const MAX_COMMENT_LENGTH = 2000;
 const MAX_TAGS = 20;
@@ -296,18 +303,50 @@ export const deletePost = async (req, res) => {
 export const getPosts = async (req, res) => {
   const userId = req.user._id;
   const userIdStr = userId.toString();
-  const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 50);
-  const { cursor, userId: targetUserId, q, tag } = req.query ?? {};
+  const queryParams = req.query ?? {};
+  const limit = Math.floor(
+    Math.min(Math.max(Number(queryParams.limit) || 20, 1), 50),
+  );
+  const { cursor, userId: targetUserId, q, tag, sort } = queryParams;
 
-  const andClauses = [];
+  let resolvedSort = "latest";
+  if (sort !== undefined && sort !== "") {
+    if (typeof sort !== "string" || !VALID_FEED_SORTS.has(sort)) {
+      return res.status(400).json({ message: "Kiểu sắp xếp không hợp lệ" });
+    }
+    resolvedSort = sort;
+  }
 
-  if (cursor) {
-    const cursorFilter = parseCursorFilter(cursor);
-    if (!cursorFilter) {
+  const hasTargetUser = targetUserId !== undefined && targetUserId !== "";
+  const isRankedMode = resolvedSort === "ranked" && !hasTargetUser;
+
+  let rankedCursor = null;
+  let chronologicalCursorFilter = null;
+
+  if (cursor !== undefined && cursor !== "") {
+    if (typeof cursor !== "string") {
       return res.status(400).json({ message: "Cursor không hợp lệ" });
     }
-    andClauses.push(cursorFilter);
+    if (cursor.startsWith("r:")) {
+      if (!isRankedMode) {
+        return res.status(400).json({ message: "Cursor không hợp lệ" });
+      }
+      rankedCursor = parseRankedCursor(cursor);
+      if (
+        !rankedCursor ||
+        Number.isNaN(new Date(rankedCursor.asOfMs).getTime())
+      ) {
+        return res.status(400).json({ message: "Cursor không hợp lệ" });
+      }
+    } else {
+      chronologicalCursorFilter = parseCursorFilter(cursor);
+      if (!chronologicalCursorFilter) {
+        return res.status(400).json({ message: "Cursor không hợp lệ" });
+      }
+    }
   }
+
+  const andClauses = [];
 
   if (q !== undefined && q !== "") {
     if (typeof q !== "string" || q.trim().length > 100) {
@@ -335,7 +374,9 @@ export const getPosts = async (req, res) => {
     }
   }
 
-  if (targetUserId !== undefined && targetUserId !== "") {
+  let visibleFriendIds = [];
+
+  if (hasTargetUser) {
     if (!isValidObjectIdString(targetUserId)) {
       return res.status(400).json({ message: "ID người dùng không hợp lệ" });
     }
@@ -364,7 +405,7 @@ export const getPosts = async (req, res) => {
       getBlockedUserIdsBidirectional(userId),
     ]);
     const blockedSet = new Set(blockedIds);
-    const visibleFriendIds = friendIds.filter((id) => !blockedSet.has(id));
+    visibleFriendIds = friendIds.filter((id) => !blockedSet.has(id));
 
     const visibilityOr = [{ visibility: "public" }, { userId }];
     if (visibleFriendIds.length > 0) {
@@ -384,18 +425,59 @@ export const getPosts = async (req, res) => {
     }
   }
 
-  const query = { isArchived: false, $and: andClauses };
-
-  const posts = await Post.find(query)
-    .sort({ createdAt: -1, _id: -1 })
-    .limit(limit + 1)
-    .populate("userId", "username fullName avatarUrl")
-    .lean();
-
+  let posts;
   let nextCursor = null;
-  if (posts.length > limit) {
-    posts.pop();
-    nextCursor = buildCursor(posts[posts.length - 1]);
+
+  if (isRankedMode && !chronologicalCursorFilter) {
+    const asOfMs = rankedCursor ? rankedCursor.asOfMs : Date.now();
+    const offset = rankedCursor ? rankedCursor.offset : 0;
+    andClauses.push({ createdAt: { $lte: new Date(asOfMs) } });
+
+    const query = { isArchived: false, $and: andClauses };
+    const candidates = await Post.find(query)
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(FEED_RANK_CONFIG.candidatePoolSize)
+      .populate("userId", "username fullName avatarUrl")
+      .lean();
+
+    const interestSet = new Set(
+      (Array.isArray(req.user.interests) ? req.user.interests : [])
+        .filter((s) => typeof s === "string")
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean),
+    );
+    const friendIdSet = new Set(visibleFriendIds);
+
+    const ranked = rankFeedPosts(candidates, {
+      nowMs: asOfMs,
+      viewerId: userIdStr,
+      friendIdSet,
+      interestSet,
+    });
+
+    posts = ranked.slice(offset, offset + limit);
+
+    if (offset + limit < ranked.length) {
+      nextCursor = buildRankedCursor(asOfMs, offset + limit);
+    } else if (candidates.length === FEED_RANK_CONFIG.candidatePoolSize) {
+      nextCursor = buildCursor(candidates[candidates.length - 1]);
+    }
+  } else {
+    if (chronologicalCursorFilter) {
+      andClauses.push(chronologicalCursorFilter);
+    }
+
+    const query = { isArchived: false, $and: andClauses };
+    posts = await Post.find(query)
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(limit + 1)
+      .populate("userId", "username fullName avatarUrl")
+      .lean();
+
+    if (posts.length > limit) {
+      posts.pop();
+      nextCursor = buildCursor(posts[posts.length - 1]);
+    }
   }
 
   const likedRows =

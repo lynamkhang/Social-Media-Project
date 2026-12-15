@@ -43,11 +43,16 @@ import {
 import { changePassword } from "./controllers/authController.js";
 import { cancelFriendRequest } from "./controllers/friendController.js";
 import {
+  FEED_RANK_CONFIG,
   buildRankedCursor,
   parseRankedCursor,
   rankFeedPosts,
   scorePost,
 } from "./utils/feedRanker.js";
+import Post from "./models/Post.js";
+import PostLike from "./models/PostLike.js";
+import Friend from "./models/Friend.js";
+import Block from "./models/Block.js";
 
 test("isValidObjectIdString rejects 12-char strings and non-hex values", () => {
   assert.equal(isValidObjectIdString("507f1f77bcf86cd799439011"), true);
@@ -700,4 +705,288 @@ test("feedRanker cursor roundtrip, validation, scoring, time decay, boosts, and 
     ranked.map((p) => p._id),
     ["a1", "b1", "a2", "a3"],
   );
+});
+
+test("getPosts validates sort param and ranked cursor before DB access", async () => {
+  const makeRes = () => ({
+    statusCode: 200,
+    body: null,
+    status(c) {
+      this.statusCode = c;
+      return this;
+    },
+    json(b) {
+      this.body = b;
+      return this;
+    },
+  });
+  const user = { _id: "507f1f77bcf86cd799439011" };
+
+  const r1 = makeRes();
+  await getPosts({ query: { sort: "popular" }, user }, r1);
+  assert.equal(r1.statusCode, 400);
+
+  const r2 = makeRes();
+  await getPosts({ query: { sort: { $ne: "latest" } }, user }, r2);
+  assert.equal(r2.statusCode, 400);
+
+  const r3 = makeRes();
+  await getPosts({ query: { sort: "ranked", cursor: "r:bad:0" }, user }, r3);
+  assert.equal(r3.statusCode, 400);
+
+  const r4 = makeRes();
+  await getPosts(
+    { query: { sort: "latest", cursor: "r:1700000000000:15" }, user },
+    r4,
+  );
+  assert.equal(r4.statusCode, 400);
+
+  const r5 = makeRes();
+  await getPosts(
+    {
+      query: {
+        sort: "ranked",
+        userId: "507f1f77bcf86cd799439012",
+        cursor: "r:1700000000000:15",
+      },
+      user,
+    },
+    r5,
+  );
+  assert.equal(r5.statusCode, 400);
+
+  const r6 = makeRes();
+  await getPosts(
+    { query: { sort: "ranked", cursor: { $ne: null } }, user },
+    r6,
+  );
+  assert.equal(r6.statusCode, 400);
+
+  const r7 = makeRes();
+  await getPosts({ query: { cursor: "r:1700000000000:15" }, user }, r7);
+  assert.equal(r7.statusCode, 400);
+
+  const r8 = makeRes();
+  await getPosts(
+    {
+      query: {
+        sort: "ranked",
+        cursor: `r:1700000000000:${FEED_RANK_CONFIG.candidatePoolSize}`,
+      },
+      user,
+    },
+    r8,
+  );
+  assert.equal(r8.statusCode, 400);
+
+  const r9 = makeRes();
+  await getPosts(
+    { query: { sort: "ranked", cursor: "r:8640000000000001:0" }, user },
+    r9,
+  );
+  assert.equal(r9.statusCode, 400);
+});
+
+test("getPosts ranks candidate pool, paginates with r: cursor, hands off to chronological tail, and defaults to latest", async () => {
+  const makeRes = () => ({
+    statusCode: 200,
+    body: null,
+    status(c) {
+      this.statusCode = c;
+      return this;
+    },
+    json(b) {
+      this.body = b;
+      return this;
+    },
+  });
+
+  const viewerId = "507f1f77bcf86cd799439011";
+  const friendId = "507f1f77bcf86cd799439012";
+  const strangerId = "507f1f77bcf86cd799439013";
+  const nowMs = 1_765_771_200_000;
+
+  const origFriendFind = Friend.find;
+  const origBlockFind = Block.find;
+  const origPostFind = Post.find;
+  const origPostLikeFind = PostLike.find;
+
+  let capturedPostQuery = null;
+  let capturedPostLimit = null;
+  let mockPosts = [];
+  let mockLikedPostIds = [];
+
+  try {
+    Friend.find = () => ({
+      select: () => ({
+        lean: async () => [{ userA: viewerId, userB: friendId }],
+      }),
+    });
+    Block.find = () => ({
+      select: () => ({
+        lean: async () => [],
+      }),
+    });
+    Post.find = (query) => {
+      capturedPostQuery = query;
+      return {
+        sort: () => ({
+          limit: (n) => {
+            capturedPostLimit = n;
+            return {
+              populate: () => ({
+                lean: async () => mockPosts.slice(0, n),
+              }),
+            };
+          },
+        }),
+      };
+    };
+    PostLike.find = () => ({
+      select: () => ({
+        lean: async () => mockLikedPostIds.map((id) => ({ postId: id })),
+      }),
+    });
+
+    // 1. Ranked first page: boosts friend + matching interest, sets r: cursor, attaches isLiked
+    const strangerPost = {
+      _id: "507f1f77bcf86cd799439101",
+      userId: { _id: strangerId, username: "stranger" },
+      createdAt: new Date(nowMs - 1 * 3_600_000),
+      likesCount: 1,
+      commentsCount: 0,
+      sharesCount: 0,
+      tags: ["news"],
+    };
+    const friendInterestPost = {
+      _id: "507f1f77bcf86cd799439102",
+      userId: { _id: friendId, username: "friend" },
+      createdAt: new Date(nowMs - 2 * 3_600_000),
+      likesCount: 10,
+      commentsCount: 3,
+      sharesCount: 1,
+      tags: ["React"],
+    };
+    const ownPost = {
+      _id: "507f1f77bcf86cd799439103",
+      userId: { _id: viewerId, username: "me" },
+      createdAt: new Date(nowMs - 3 * 3_600_000),
+      likesCount: 2,
+      commentsCount: 0,
+      sharesCount: 0,
+      tags: [],
+    };
+    mockPosts = [strangerPost, friendInterestPost, ownPost];
+    mockLikedPostIds = [friendInterestPost._id];
+
+    const res1 = makeRes();
+    await getPosts(
+      {
+        query: { sort: "ranked", limit: "2" },
+        user: { _id: viewerId, interests: ["  react ", "", 42] },
+      },
+      res1,
+    );
+    assert.equal(res1.statusCode, 200);
+    assert.equal(capturedPostLimit, FEED_RANK_CONFIG.candidatePoolSize);
+    assert.equal(res1.body.posts.length, 2);
+    assert.equal(res1.body.posts[0]._id, friendInterestPost._id);
+    assert.equal(res1.body.posts[0].isLiked, true);
+    assert.equal(res1.body.posts[1].isLiked, false);
+    const parsedNext = parseRankedCursor(res1.body.nextCursor);
+    assert.ok(parsedNext);
+    assert.equal(parsedNext.offset, 2);
+
+    // 2. Ranked second page using r: cursor (and missing user.interests): ends cleanly with null nextCursor
+    const res2 = makeRes();
+    await getPosts(
+      {
+        query: { sort: "ranked", limit: "2", cursor: res1.body.nextCursor },
+        user: { _id: viewerId },
+      },
+      res2,
+    );
+    assert.equal(res2.statusCode, 200);
+    assert.equal(res2.body.posts.length, 1);
+    assert.equal(res2.body.nextCursor, null);
+    const snapshotClause = capturedPostQuery.$and.find((c) => c.createdAt?.$lte);
+    assert.ok(snapshotClause);
+    assert.equal(snapshotClause.createdAt.$lte.getTime(), parsedNext.asOfMs);
+
+    // 3. Full pool tail hand-off: emits composite cursor of OLDEST candidate (candidates[poolSize - 1])
+    const poolSize = FEED_RANK_CONFIG.candidatePoolSize;
+    mockPosts = Array.from({ length: poolSize }, (_, i) => ({
+      _id: `507f1f77bcf86cd79943${String(1000 + i).padStart(4, "0")}`,
+      userId: { _id: i === poolSize - 1 ? friendId : strangerId },
+      createdAt: new Date(nowMs - i * 60_000),
+      // Give the oldest candidate huge engagement so it ranks #1, proving hand-off uses candidates[last] not ranked[last]
+      likesCount: i === poolSize - 1 ? 10_000 : 0,
+      commentsCount: 0,
+      sharesCount: 0,
+      tags: [],
+    }));
+    const oldestCandidate = mockPosts[poolSize - 1];
+    mockLikedPostIds = [];
+
+    const resTail = makeRes();
+    await getPosts(
+      {
+        query: {
+          sort: "ranked",
+          limit: "20",
+          cursor: buildRankedCursor(nowMs, poolSize - 20),
+        },
+        user: { _id: viewerId },
+      },
+      resTail,
+    );
+    assert.equal(resTail.statusCode, 200);
+    assert.equal(resTail.body.posts.length, 20);
+    assert.equal(resTail.body.nextCursor, buildCursor(oldestCandidate));
+
+    // 4. Passing composite cursor back with sort=ranked enters chronological tail path
+    mockPosts = [
+      {
+        _id: "507f1f77bcf86cd799439901",
+        userId: { _id: strangerId },
+        createdAt: new Date(nowMs - (poolSize + 1) * 60_000),
+      },
+    ];
+    const resTailFollow = makeRes();
+    await getPosts(
+      {
+        query: {
+          sort: "ranked",
+          limit: "10",
+          cursor: resTail.body.nextCursor,
+        },
+        user: { _id: viewerId },
+      },
+      resTailFollow,
+    );
+    assert.equal(resTailFollow.statusCode, 200);
+    assert.equal(capturedPostLimit, 11);
+    assert.equal(resTailFollow.body.posts.length, 1);
+    assert.equal(resTailFollow.body.nextCursor, null);
+
+    // 5. Omitting sort defaults to chronological path (backward compatible)
+    mockPosts = [strangerPost, friendInterestPost, ownPost];
+    const resLatest = makeRes();
+    await getPosts(
+      { query: { limit: "2" }, user: { _id: viewerId } },
+      resLatest,
+    );
+    assert.equal(resLatest.statusCode, 200);
+    assert.equal(capturedPostLimit, 3);
+    assert.deepEqual(
+      resLatest.body.posts.map((p) => p._id),
+      [strangerPost._id, friendInterestPost._id],
+    );
+    assert.equal(resLatest.body.nextCursor, buildCursor(friendInterestPost));
+  } finally {
+    Friend.find = origFriendFind;
+    Block.find = origBlockFind;
+    Post.find = origPostFind;
+    PostLike.find = origPostLikeFind;
+  }
 });
