@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import {
   AlertCircle,
+  Hash,
   Newspaper,
   RefreshCw,
+  Search,
   UserPlus,
   Users,
+  X,
 } from "lucide-react";
 import { useChatStore } from "@/stores/useChatStore";
 import { useFriendStore } from "@/stores/useFriendStore";
@@ -40,6 +43,10 @@ const PostCardSkeleton = () => (
 
 const HomePage = () => {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTag = searchParams.get("tag")?.trim() || "";
+  const activeQuery = searchParams.get("q")?.trim() || "";
+
   const posts = usePostStore((s) => s.posts);
   const hasMore = usePostStore((s) => s.hasMore);
   const loading = usePostStore((s) => s.loading);
@@ -62,10 +69,21 @@ const HomePage = () => {
   const loadMoreRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    fetchPosts();
+    void fetchPosts(false, {
+      ...(activeTag ? { tag: activeTag } : {}),
+      ...(activeQuery ? { q: activeQuery } : {}),
+    });
     if (friends.length === 0) fetchFriends();
     if (suggestions.length === 0) fetchSuggestions();
-  }, [fetchPosts, fetchFriends, fetchSuggestions, friends.length, suggestions.length]);
+  }, [
+    activeTag,
+    activeQuery,
+    fetchPosts,
+    fetchFriends,
+    fetchSuggestions,
+    friends.length,
+    suggestions.length,
+  ]);
 
   useEffect(() => {
     const sentinel = loadMoreRef.current;
@@ -154,7 +172,12 @@ const HomePage = () => {
             variant="ghost"
             size="default"
             disabled={loading}
-            onClick={() => fetchPosts(true)}
+            onClick={() =>
+              void fetchPosts(true, {
+                ...(activeTag ? { tag: activeTag } : {}),
+                ...(activeQuery ? { q: activeQuery } : {}),
+              })
+            }
             aria-label="Làm mới bảng tin"
             className="text-muted-foreground hover:text-foreground"
           >
@@ -165,6 +188,34 @@ const HomePage = () => {
             <span className="hidden sm:inline">Làm mới</span>
           </Button>
         </div>
+
+        {activeTag || activeQuery ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary/5 px-4 py-2.5 text-sm">
+            <span className="flex items-center gap-2 font-medium text-foreground">
+              {activeTag ? (
+                <>
+                  <Hash className="size-4 text-primary" aria-hidden="true" />
+                  <span>Bài viết gắn thẻ #{activeTag}</span>
+                </>
+              ) : (
+                <>
+                  <Search className="size-4 text-primary" aria-hidden="true" />
+                  <span>Kết quả tìm kiếm cho &ldquo;{activeQuery}&rdquo;</span>
+                </>
+              )}
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={() => setSearchParams({})}
+              className="text-muted-foreground hover:text-foreground"
+            >
+              <X className="size-3.5" aria-hidden="true" />
+              <span>Xóa bộ lọc</span>
+            </Button>
+          </div>
+        ) : null}
 
         <CreatePostBox />
 

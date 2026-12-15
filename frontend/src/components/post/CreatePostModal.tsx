@@ -4,7 +4,12 @@ import { toast } from "sonner";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { usePostStore } from "@/stores/usePostStore";
 import type { Post, PostVisibility } from "@/types/post";
-import { cn, normalizeMediaFile } from "@/lib/utils";
+import {
+  cn,
+  extractApiErrorMessage,
+  isOversizedMediaFile,
+  normalizeMediaFile,
+} from "@/lib/utils";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import {
@@ -105,12 +110,17 @@ export function CreatePostModal({
   const addFiles = (incoming: File[]) => {
     if (isEditMode || incoming.length === 0) return;
 
-    const media = incoming
-      .filter((f) => f.type.startsWith("image/") || f.type.startsWith("video/"))
-      .map(normalizeMediaFile);
-
-    if (media.length < incoming.length) {
+    const validType = incoming.filter(
+      (f) => f.type.startsWith("image/") || f.type.startsWith("video/"),
+    );
+    if (validType.length < incoming.length) {
       toast.warning("Chỉ hỗ trợ tệp hình ảnh hoặc video.");
+    }
+    const media = validType
+      .filter((f) => !isOversizedMediaFile(f))
+      .map(normalizeMediaFile);
+    if (media.length < validType.length) {
+      toast.warning("Mỗi tệp hình ảnh hoặc video tối đa 20MB.");
     }
     if (media.length === 0) return;
 
@@ -214,11 +224,14 @@ export function CreatePostModal({
       }
       clearPreviews();
       onOpenChange(false);
-    } catch {
+    } catch (error) {
       toast.error(
-        isEditMode
-          ? "Không thể cập nhật bài viết. Vui lòng thử lại."
-          : "Không thể đăng bài viết. Vui lòng thử lại.",
+        extractApiErrorMessage(
+          error,
+          isEditMode
+            ? "Không thể cập nhật bài viết. Vui lòng thử lại."
+            : "Không thể đăng bài viết. Vui lòng thử lại.",
+        ),
       );
     } finally {
       setSubmitting(false);

@@ -18,7 +18,6 @@ import { useAuthStore } from "@/stores/useAuthStore";
 import { useChatStore } from "@/stores/useChatStore";
 import { useFriendStore } from "@/stores/useFriendStore";
 import { useNotificationStore } from "@/stores/useNotificationStore";
-import { usePostStore } from "@/stores/usePostStore";
 import type { AppNotification } from "@/services/notificationService";
 import { cn, formatOnlineTime } from "@/lib/utils";
 import { Button } from "../ui/button";
@@ -137,12 +136,11 @@ export function NotificationPopover() {
     setOpen(false);
 
     if (n.postId) {
-      usePostStore.getState().setFocusTarget({
-        postId: n.postId,
-        commentId: n.commentId ?? null,
-        openComments: n.type === "post_comment",
-      });
-      navigate("/");
+      const params = new URLSearchParams();
+      if (n.commentId) params.set("commentId", n.commentId);
+      else if (n.type === "post_comment") params.set("comments", "1");
+      const suffix = params.toString();
+      navigate(`/posts/${n.postId}${suffix ? `?${suffix}` : ""}`);
       return;
     }
 

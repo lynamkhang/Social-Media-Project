@@ -19,8 +19,24 @@ export interface PostFocusTarget {
   seq: number;
 }
 
+export interface UserPostsBucket {
+  items: Post[];
+  nextCursor: string | null;
+  hasMore: boolean;
+  loading: boolean;
+  loadingMore: boolean;
+}
+
+interface FeedFilters {
+  q?: string;
+  tag?: string;
+}
+
 interface PostState {
   posts: Post[];
+  profilePostsByUser: Record<string, UserPostsBucket>;
+  standalonePosts: Record<string, Post>;
+  activeFilters: FeedFilters;
   nextCursor: string | null;
   hasMore: boolean;
   loading: boolean;
@@ -28,18 +44,23 @@ interface PostState {
   error: string | null;
   likedPostIds: Record<string, boolean>;
   commentsByPost: Record<string, PostComment[]>;
+  commentCursorsByPost: Record<string, string | null>;
   hiddenCommentIds: Record<string, boolean>;
   loadingCommentsByPost: Record<string, boolean>;
-  sharedDeltaByPost: Record<string, number>;
+  loadingMoreCommentsByPost: Record<string, boolean>;
   focusTarget: PostFocusTarget | null;
 
-  fetchPosts: (refresh?: boolean) => Promise<void>;
+  fetchPosts: (refresh?: boolean, filters?: FeedFilters) => Promise<void>;
   fetchMorePosts: () => Promise<void>;
+  fetchUserPosts: (userId: string, refresh?: boolean) => Promise<void>;
+  fetchMoreUserPosts: (userId: string) => Promise<void>;
   ensurePostLoaded: (postId: string) => Promise<Post | null>;
+  loadStandalonePost: (postId: string) => Promise<Post | null>;
   setFocusTarget: (
     target: Omit<PostFocusTarget, "seq"> | null,
   ) => void;
   fetchComments: (postId: string) => Promise<void>;
+  fetchMoreComments: (postId: string) => Promise<void>;
   createPost: (payload: CreatePostPayload) => Promise<void>;
   updatePost: (postId: string, payload: UpdatePostPayload) => Promise<void>;
   deletePost: (postId: string) => Promise<void>;
@@ -64,7 +85,7 @@ interface PostState {
     reaction: CommentReactionType | null,
   ) => Promise<void>;
   deleteComment: (postId: string, commentId: string) => Promise<void>;
-  sharePost: (postId: string) => void;
+  sharePost: (postId: string) => Promise<void>;
   reset: () => void;
 }
 
@@ -82,11 +103,16 @@ const reactBaseline: Record<
 let focusCounter = 0;
 
 // ponytail: client-only localStorage for non-owner viewer hides; move to backend hiddenFor if multi-device sync is needed
-const HIDDEN_COMMENTS_KEY = "uitsocial-hidden-comments";
+const HIDDEN_COMMENTS_PREFIX = "uitsocial-hidden-comments";
 
-const loadHiddenCommentIds = (): Record<string, boolean> => {
+const hiddenCommentsKeyFor = (userId?: string | null) =>
+  userId ? `${HIDDEN_COMMENTS_PREFIX}:${userId}` : null;
+
+const loadHiddenCommentIds = (userId?: string | null): Record<string, boolean> => {
+  const key = hiddenCommentsKeyFor(userId ?? useAuthStore.getState().user?._id);
+  if (!key) return {};
   try {
-    const raw = localStorage.getItem(HIDDEN_COMMENTS_KEY);
+    const raw = localStorage.getItem(key);
     const parsed = raw ? JSON.parse(raw) : null;
     return parsed && typeof parsed === "object" ? parsed : {};
   } catch {
@@ -95,8 +121,10 @@ const loadHiddenCommentIds = (): Record<string, boolean> => {
 };
 
 const saveHiddenCommentIds = (map: Record<string, boolean>) => {
+  const key = hiddenCommentsKeyFor(useAuthStore.getState().user?._id);
+  if (!key) return;
   try {
-    localStorage.setItem(HIDDEN_COMMENTS_KEY, JSON.stringify(map));
+    localStorage.setItem(key, JSON.stringify(map));
   } catch {
     // Ignore storage quota / private mode errors
   }
@@ -135,14 +163,6 @@ const withPopulatedAuthor = (post: Post): Post => {
   return { ...post, userId: author };
 };
 
-const withLocalShareDelta = (
-  post: Post,
-  sharedDeltaByPost: Record<string, number>,
-): Post => {
-  const shareDelta = sharedDeltaByPost[post._id] ?? 0;
-  return shareDelta ? { ...post, sharesCount: post.sharesCount + shareDelta } : post;
-};
-
 const extractLikedMap = (posts: Post[]): Record<string, boolean> => {
   const map: Record<string, boolean> = {};
   for (const p of posts) {
@@ -151,8 +171,87 @@ const extractLikedMap = (posts: Post[]): Record<string, boolean> => {
   return map;
 };
 
+const patchPostInAllLists = (
+  state: Pick<PostState, "posts" | "profilePostsByUser" | "standalonePosts">,
+  postId: string,
+  updater: (p: Post) => Post,
+): Pick<PostState, "posts" | "profilePostsByUser" | "standalonePosts"> => {
+  const nextPosts = state.posts.map((p) => (p._id === postId ? updater(p) : p));
+  let profileChanged = false;
+  const nextProfile: Record<string, UserPostsBucket> = {};
+  for (const [uid, bucket] of Object.entries(state.profilePostsByUser)) {
+    if (bucket.items.some((p) => p._id === postId)) {
+      profileChanged = true;
+      nextProfile[uid] = {
+        ...bucket,
+        items: bucket.items.map((p) => (p._id === postId ? updater(p) : p)),
+      };
+    } else {
+      nextProfile[uid] = bucket;
+    }
+  }
+  const standaloneChanged = postId in state.standalonePosts;
+  return {
+    posts: nextPosts,
+    profilePostsByUser: profileChanged ? nextProfile : state.profilePostsByUser,
+    standalonePosts: standaloneChanged
+      ? {
+          ...state.standalonePosts,
+          [postId]: updater(state.standalonePosts[postId]),
+        }
+      : state.standalonePosts,
+  };
+};
+
+const removePostFromAllLists = (
+  state: Pick<PostState, "posts" | "profilePostsByUser" | "standalonePosts">,
+  postId: string,
+): Pick<PostState, "posts" | "profilePostsByUser" | "standalonePosts"> => {
+  const nextPosts = state.posts.filter((p) => p._id !== postId);
+  let profileChanged = false;
+  const nextProfile: Record<string, UserPostsBucket> = {};
+  for (const [uid, bucket] of Object.entries(state.profilePostsByUser)) {
+    const filtered = bucket.items.filter((p) => p._id !== postId);
+    if (filtered.length !== bucket.items.length) {
+      profileChanged = true;
+      nextProfile[uid] = { ...bucket, items: filtered };
+    } else {
+      nextProfile[uid] = bucket;
+    }
+  }
+  const hasStandalone = postId in state.standalonePosts;
+  let nextStandalone = state.standalonePosts;
+  if (hasStandalone) {
+    const { [postId]: _removedStandalone, ...restStandalone } = state.standalonePosts;
+    void _removedStandalone;
+    nextStandalone = restStandalone;
+  }
+  return {
+    posts: nextPosts,
+    profilePostsByUser: profileChanged ? nextProfile : state.profilePostsByUser,
+    standalonePosts: nextStandalone,
+  };
+};
+
+const findPostInStore = (
+  state: Pick<PostState, "posts" | "profilePostsByUser" | "standalonePosts">,
+  postId: string,
+): Post | undefined => {
+  const inFeed = state.posts.find((p) => p._id === postId);
+  if (inFeed) return inFeed;
+  if (state.standalonePosts[postId]) return state.standalonePosts[postId];
+  for (const bucket of Object.values(state.profilePostsByUser)) {
+    const found = bucket.items.find((p) => p._id === postId);
+    if (found) return found;
+  }
+  return undefined;
+};
+
 export const usePostStore = create<PostState>((set, get) => ({
   posts: [],
+  profilePostsByUser: {},
+  standalonePosts: {},
+  activeFilters: {},
   nextCursor: null,
   hasMore: true,
   loading: false,
@@ -160,9 +259,10 @@ export const usePostStore = create<PostState>((set, get) => ({
   error: null,
   likedPostIds: {},
   commentsByPost: {},
+  commentCursorsByPost: {},
   hiddenCommentIds: loadHiddenCommentIds(),
   loadingCommentsByPost: {},
-  sharedDeltaByPost: {},
+  loadingMoreCommentsByPost: {},
   focusTarget: null,
 
   setFocusTarget: (target) => {
@@ -176,10 +276,7 @@ export const usePostStore = create<PostState>((set, get) => ({
     if (existing) return existing;
     try {
       const fetched = await postService.getPostById(postId);
-      const hydrated = withLocalShareDelta(
-        withPopulatedAuthor(fetched),
-        get().sharedDeltaByPost,
-      );
+      const hydrated = withPopulatedAuthor(fetched);
       set((state) => {
         if (state.posts.some((p) => p._id === hydrated._id)) return state;
         return {
@@ -197,18 +294,46 @@ export const usePostStore = create<PostState>((set, get) => ({
     }
   },
 
-  fetchPosts: async (refresh = false) => {
-    if (get().loading) return;
-    if (!refresh && get().posts.length > 0) return;
-
-    set({ loading: true, error: null });
+  loadStandalonePost: async (postId) => {
     try {
-      const { posts, nextCursor } = await postService.getPosts(null);
+      const fetched = await postService.getPostById(postId);
+      const hydrated = withPopulatedAuthor(fetched);
+      set((state) => ({
+        standalonePosts: { ...state.standalonePosts, [postId]: hydrated },
+        likedPostIds:
+          typeof fetched.isLiked === "boolean"
+            ? { ...state.likedPostIds, [fetched._id]: fetched.isLiked }
+            : state.likedPostIds,
+      }));
+      return hydrated;
+    } catch {
+      return null;
+    }
+  },
+
+  fetchPosts: async (refresh = false, filters) => {
+    const resolvedFilters = filters ?? get().activeFilters;
+    const filtersChanged =
+      (resolvedFilters.q ?? "") !== (get().activeFilters.q ?? "") ||
+      (resolvedFilters.tag ?? "") !== (get().activeFilters.tag ?? "");
+
+    if (get().loading && !filtersChanged) return;
+    if (!refresh && !filtersChanged && get().posts.length > 0) return;
+
+    set({
+      loading: true,
+      error: null,
+      activeFilters: resolvedFilters,
+      ...(filtersChanged ? { posts: [], nextCursor: null, hasMore: true } : {}),
+    });
+    try {
+      const { posts, nextCursor } = await postService.getPosts(
+        null,
+        15,
+        resolvedFilters,
+      );
       set((state) => {
-        const mapped = posts.map((p) =>
-          withLocalShareDelta(withPopulatedAuthor(p), state.sharedDeltaByPost),
-        );
-        // Preserve a focused older post if it was loaded before the feed finished
+        const mapped = posts.map(withPopulatedAuthor);
         const focusId = state.focusTarget?.postId;
         const focusedExisting =
           focusId && !mapped.some((p) => p._id === focusId)
@@ -235,18 +360,20 @@ export const usePostStore = create<PostState>((set, get) => ({
   },
 
   fetchMorePosts: async () => {
-    const { nextCursor, hasMore, loading, loadingMore } = get();
+    const { nextCursor, hasMore, loading, loadingMore, activeFilters } = get();
     if (!hasMore || !nextCursor || loading || loadingMore) return;
 
     set({ loadingMore: true });
     try {
-      const { posts, nextCursor: next } = await postService.getPosts(nextCursor);
+      const { posts, nextCursor: next } = await postService.getPosts(
+        nextCursor,
+        15,
+        activeFilters,
+      );
       set((state) => {
         const existingIds = new Set(state.posts.map((p) => p._id));
         const uniqueNew = posts
-          .map((p) =>
-            withLocalShareDelta(withPopulatedAuthor(p), state.sharedDeltaByPost),
-          )
+          .map(withPopulatedAuthor)
           .filter((p) => !existingIds.has(p._id));
         return {
           posts: [...state.posts, ...uniqueNew],
@@ -263,33 +390,137 @@ export const usePostStore = create<PostState>((set, get) => ({
     }
   },
 
+  fetchUserPosts: async (userId, refresh = false) => {
+    const existing = get().profilePostsByUser[userId];
+    if (existing?.loading) return;
+    if (!refresh && existing && existing.items.length > 0) return;
+
+    set((state) => ({
+      profilePostsByUser: {
+        ...state.profilePostsByUser,
+        [userId]: {
+          items: existing?.items ?? [],
+          nextCursor: existing?.nextCursor ?? null,
+          hasMore: existing?.hasMore ?? true,
+          loading: true,
+          loadingMore: false,
+        },
+      },
+    }));
+
+    try {
+      const { posts, nextCursor } = await postService.getPosts(null, 15, {
+        userId,
+      });
+      set((state) => ({
+        profilePostsByUser: {
+          ...state.profilePostsByUser,
+          [userId]: {
+            items: posts.map(withPopulatedAuthor),
+            nextCursor,
+            hasMore: Boolean(nextCursor),
+            loading: false,
+            loadingMore: false,
+          },
+        },
+        likedPostIds: { ...state.likedPostIds, ...extractLikedMap(posts) },
+      }));
+    } catch (error) {
+      console.error("Fetch user posts error:", error);
+      set((state) => ({
+        profilePostsByUser: {
+          ...state.profilePostsByUser,
+          [userId]: {
+            items: state.profilePostsByUser[userId]?.items ?? [],
+            nextCursor: state.profilePostsByUser[userId]?.nextCursor ?? null,
+            hasMore: false,
+            loading: false,
+            loadingMore: false,
+          },
+        },
+      }));
+    }
+  },
+
+  fetchMoreUserPosts: async (userId) => {
+    const bucket = get().profilePostsByUser[userId];
+    if (!bucket || !bucket.hasMore || !bucket.nextCursor || bucket.loading || bucket.loadingMore) {
+      return;
+    }
+
+    set((state) => ({
+      profilePostsByUser: {
+        ...state.profilePostsByUser,
+        [userId]: { ...state.profilePostsByUser[userId], loadingMore: true },
+      },
+    }));
+
+    try {
+      const { posts, nextCursor } = await postService.getPosts(
+        bucket.nextCursor,
+        15,
+        { userId },
+      );
+      set((state) => {
+        const current = state.profilePostsByUser[userId];
+        const prevItems = current?.items ?? [];
+        const existingIds = new Set(prevItems.map((p) => p._id));
+        const uniqueNew = posts
+          .map(withPopulatedAuthor)
+          .filter((p) => !existingIds.has(p._id));
+        return {
+          profilePostsByUser: {
+            ...state.profilePostsByUser,
+            [userId]: {
+              items: [...prevItems, ...uniqueNew],
+              nextCursor,
+              hasMore: Boolean(nextCursor),
+              loading: false,
+              loadingMore: false,
+            },
+          },
+          likedPostIds: { ...state.likedPostIds, ...extractLikedMap(posts) },
+        };
+      });
+    } catch (error) {
+      console.error("Fetch more user posts error:", error);
+      toast.error("Không thể tải thêm bài viết.");
+      set((state) => ({
+        profilePostsByUser: {
+          ...state.profilePostsByUser,
+          [userId]: { ...state.profilePostsByUser[userId], loadingMore: false },
+        },
+      }));
+    }
+  },
+
   fetchComments: async (postId) => {
     if (get().loadingCommentsByPost[postId]) return;
     set((state) => ({
       loadingCommentsByPost: { ...state.loadingCommentsByPost, [postId]: true },
     }));
     try {
-      const fetched = await postService.getComments(postId);
+      const { comments: fetched, nextCursor } = await postService.getComments(postId);
       set((state) => {
         // Keep any still-pending optimistic comments while replacing settled ones
         const pending = (state.commentsByPost[postId] ?? []).filter((c) => c.pending);
         const merged = [...fetched, ...pending];
-        const target = state.posts.find((p) => p._id === postId);
+        const target = findPostInStore(state, postId);
         const nextCount = target
-          ? fetched.length < 200
+          ? !nextCursor
             ? merged.length
             : Math.max(target.commentsCount, merged.length)
           : undefined;
         const countChanged = target !== undefined && nextCount !== target.commentsCount;
         return {
           commentsByPost: { ...state.commentsByPost, [postId]: merged },
+          commentCursorsByPost: { ...state.commentCursorsByPost, [postId]: nextCursor },
           loadingCommentsByPost: { ...state.loadingCommentsByPost, [postId]: false },
           ...(countChanged
-            ? {
-                posts: state.posts.map((p) =>
-                  p._id === postId ? { ...p, commentsCount: nextCount! } : p,
-                ),
-              }
+            ? patchPostInAllLists(state, postId, (p) => ({
+                ...p,
+                commentsCount: nextCount!,
+              }))
             : {}),
         };
       });
@@ -302,29 +533,75 @@ export const usePostStore = create<PostState>((set, get) => ({
     }
   },
 
+  fetchMoreComments: async (postId) => {
+    const cursor = get().commentCursorsByPost[postId];
+    if (!cursor || get().loadingMoreCommentsByPost[postId] || get().loadingCommentsByPost[postId]) {
+      return;
+    }
+    set((state) => ({
+      loadingMoreCommentsByPost: { ...state.loadingMoreCommentsByPost, [postId]: true },
+    }));
+    try {
+      const { comments: older, nextCursor } = await postService.getComments(postId, cursor);
+      set((state) => {
+        const current = state.commentsByPost[postId] ?? [];
+        const existingIds = new Set(current.map((c) => c._id));
+        const uniqueOlder = older.filter((c) => !existingIds.has(c._id));
+        return {
+          commentsByPost: {
+            ...state.commentsByPost,
+            [postId]: [...uniqueOlder, ...current],
+          },
+          commentCursorsByPost: { ...state.commentCursorsByPost, [postId]: nextCursor },
+          loadingMoreCommentsByPost: { ...state.loadingMoreCommentsByPost, [postId]: false },
+        };
+      });
+    } catch (error) {
+      console.error("Fetch more comments error:", error);
+      toast.error("Không thể tải thêm bình luận.");
+      set((state) => ({
+        loadingMoreCommentsByPost: { ...state.loadingMoreCommentsByPost, [postId]: false },
+      }));
+    }
+  },
+
   createPost: async (payload) => {
     const created = await postService.createPost(payload);
     const hydrated = withPopulatedAuthor(created);
-    set((state) => ({ posts: [hydrated, ...state.posts] }));
+    const authorId =
+      typeof hydrated.userId === "string" ? hydrated.userId : hydrated.userId._id;
+    set((state) => {
+      const existingBucket = state.profilePostsByUser[authorId];
+      return {
+        posts: [hydrated, ...state.posts],
+        ...(existingBucket
+          ? {
+              profilePostsByUser: {
+                ...state.profilePostsByUser,
+                [authorId]: {
+                  ...existingBucket,
+                  items: [hydrated, ...existingBucket.items],
+                },
+              },
+            }
+          : {}),
+      };
+    });
     toast.success("Đã đăng bài viết mới!");
   },
 
   updatePost: async (postId, payload) => {
     const updated = await postService.updatePost(postId, payload);
-    set((state) => ({
-      posts: state.posts.map((p) =>
-        p._id === postId
-          ? {
-              ...p,
-              caption: updated.caption,
-              visibility: updated.visibility,
-              tags: updated.tags,
-              location: updated.location,
-              updatedAt: updated.updatedAt,
-            }
-          : p,
-      ),
-    }));
+    set((state) =>
+      patchPostInAllLists(state, postId, (p) => ({
+        ...p,
+        caption: updated.caption,
+        visibility: updated.visibility,
+        tags: updated.tags,
+        location: updated.location,
+        updatedAt: updated.updatedAt,
+      })),
+    );
     toast.success("Đã cập nhật bài viết!");
   },
 
@@ -336,18 +613,14 @@ export const usePostStore = create<PostState>((set, get) => ({
         state.commentsByPost;
       const { [postId]: _removedLoading, ...restLoading } =
         state.loadingCommentsByPost;
-      const { [postId]: _removedShares, ...restShares } =
-        state.sharedDeltaByPost;
       void _removedLike;
       void _removedComments;
       void _removedLoading;
-      void _removedShares;
       return {
-        posts: state.posts.filter((p) => p._id !== postId),
+        ...removePostFromAllLists(state, postId),
         likedPostIds: restLikes,
         commentsByPost: restComments,
         loadingCommentsByPost: restLoading,
-        sharedDeltaByPost: restShares,
       };
     });
     toast.success("Đã xóa bài viết");
@@ -355,7 +628,7 @@ export const usePostStore = create<PostState>((set, get) => ({
 
   toggleLike: async (postId) => {
     const prevLiked = Boolean(get().likedPostIds[postId]);
-    const prevCount = get().posts.find((p) => p._id === postId)?.likesCount ?? 0;
+    const prevCount = findPostInStore(get(), postId)?.likesCount ?? 0;
     if (!likeBaseline[postId]) {
       likeBaseline[postId] = { liked: prevLiked, count: prevCount };
     }
@@ -366,14 +639,10 @@ export const usePostStore = create<PostState>((set, get) => ({
     // Optimistic update
     set((state) => ({
       likedPostIds: { ...state.likedPostIds, [postId]: nextLiked },
-      posts: state.posts.map((p) =>
-        p._id === postId
-          ? {
-              ...p,
-              likesCount: Math.max(0, p.likesCount + (nextLiked ? 1 : -1)),
-            }
-          : p,
-      ),
+      ...patchPostInAllLists(state, postId, (p) => ({
+        ...p,
+        likesCount: Math.max(0, p.likesCount + (nextLiked ? 1 : -1)),
+      })),
     }));
 
     try {
@@ -382,9 +651,10 @@ export const usePostStore = create<PostState>((set, get) => ({
       delete likeBaseline[postId];
       set((state) => ({
         likedPostIds: { ...state.likedPostIds, [postId]: res.liked },
-        posts: state.posts.map((p) =>
-          p._id === postId ? { ...p, likesCount: res.likesCount } : p,
-        ),
+        ...patchPostInAllLists(state, postId, (p) => ({
+          ...p,
+          likesCount: res.likesCount,
+        })),
       }));
     } catch {
       if (likeSeq[postId] !== seq) return;
@@ -392,9 +662,10 @@ export const usePostStore = create<PostState>((set, get) => ({
       delete likeBaseline[postId];
       set((state) => ({
         likedPostIds: { ...state.likedPostIds, [postId]: base.liked },
-        posts: state.posts.map((p) =>
-          p._id === postId ? { ...p, likesCount: base.count } : p,
-        ),
+        ...patchPostInAllLists(state, postId, (p) => ({
+          ...p,
+          likesCount: base.count,
+        })),
       }));
       toast.error("Không thể cập nhật lượt thích. Vui lòng thử lại.");
     }
@@ -452,9 +723,10 @@ export const usePostStore = create<PostState>((set, get) => ({
         ...state.commentsByPost,
         [postId]: [...(state.commentsByPost[postId] ?? []), optimistic],
       },
-      posts: state.posts.map((p) =>
-        p._id === postId ? { ...p, commentsCount: p.commentsCount + 1 } : p,
-      ),
+      ...patchPostInAllLists(state, postId, (p) => ({
+        ...p,
+        commentsCount: p.commentsCount + 1,
+      })),
     }));
 
     try {
@@ -471,11 +743,10 @@ export const usePostStore = create<PostState>((set, get) => ({
         const stillPending = list.filter((c) => c.pending).length;
         return {
           commentsByPost: { ...state.commentsByPost, [postId]: list },
-          posts: state.posts.map((p) =>
-            p._id === postId
-              ? { ...p, commentsCount: commentsCount + stillPending }
-              : p,
-          ),
+          ...patchPostInAllLists(state, postId, (p) => ({
+            ...p,
+            commentsCount: commentsCount + stillPending,
+          })),
         };
       });
     } catch {
@@ -486,11 +757,10 @@ export const usePostStore = create<PostState>((set, get) => ({
             (c) => c._id !== tempId,
           ),
         },
-        posts: state.posts.map((p) =>
-          p._id === postId
-            ? { ...p, commentsCount: Math.max(0, p.commentsCount - 1) }
-            : p,
-        ),
+        ...patchPostInAllLists(state, postId, (p) => ({
+          ...p,
+          commentsCount: Math.max(0, p.commentsCount - 1),
+        })),
       }));
       toast.error("Không thể gửi bình luận. Vui lòng thử lại.");
     } finally {
@@ -697,14 +967,10 @@ export const usePostStore = create<PostState>((set, get) => ({
           (c) => !removedIds.has(c._id),
         ),
       },
-      posts: state.posts.map((p) =>
-        p._id === postId
-          ? {
-              ...p,
-              commentsCount: Math.max(0, p.commentsCount - removedEntries.length),
-            }
-          : p,
-      ),
+      ...patchPostInAllLists(state, postId, (p) => ({
+        ...p,
+        commentsCount: Math.max(0, p.commentsCount - removedEntries.length),
+      })),
     }));
 
     try {
@@ -716,13 +982,10 @@ export const usePostStore = create<PostState>((set, get) => ({
         const stillPending = (state.commentsByPost[postId] ?? []).filter(
           (c) => c.pending,
         ).length;
-        return {
-          posts: state.posts.map((p) =>
-            p._id === postId
-              ? { ...p, commentsCount: commentsCount + stillPending }
-              : p,
-          ),
-        };
+        return patchPostInAllLists(state, postId, (p) => ({
+          ...p,
+          commentsCount: commentsCount + stillPending,
+        }));
       });
     } catch {
       set((state) => {
@@ -734,27 +997,36 @@ export const usePostStore = create<PostState>((set, get) => ({
         }
         return {
           commentsByPost: { ...state.commentsByPost, [postId]: list },
-          posts: state.posts.map((p) =>
-            p._id === postId
-              ? { ...p, commentsCount: p.commentsCount + removedEntries.length }
-              : p,
-          ),
+          ...patchPostInAllLists(state, postId, (p) => ({
+            ...p,
+            commentsCount: p.commentsCount + removedEntries.length,
+          })),
         };
       });
       toast.error("Không thể xóa bình luận. Vui lòng thử lại.");
     }
   },
 
-  sharePost: (postId) => {
-    set((state) => ({
-      sharedDeltaByPost: {
-        ...state.sharedDeltaByPost,
-        [postId]: (state.sharedDeltaByPost[postId] ?? 0) + 1,
-      },
-      posts: state.posts.map((p) =>
-        p._id === postId ? { ...p, sharesCount: p.sharesCount + 1 } : p,
-      ),
-    }));
+  sharePost: async (postId) => {
+    set((state) =>
+      patchPostInAllLists(state, postId, (p) => ({
+        ...p,
+        sharesCount: p.sharesCount + 1,
+      })),
+    );
+    try {
+      const { sharesCount } = await postService.sharePost(postId);
+      set((state) =>
+        patchPostInAllLists(state, postId, (p) => ({ ...p, sharesCount })),
+      );
+    } catch {
+      set((state) =>
+        patchPostInAllLists(state, postId, (p) => ({
+          ...p,
+          sharesCount: Math.max(0, p.sharesCount - 1),
+        })),
+      );
+    }
   },
 
   reset: () => {
@@ -764,6 +1036,9 @@ export const usePostStore = create<PostState>((set, get) => ({
     for (const key of Object.keys(reactBaseline)) delete reactBaseline[key];
     set({
       posts: [],
+      profilePostsByUser: {},
+      standalonePosts: {},
+      activeFilters: {},
       nextCursor: null,
       hasMore: true,
       loading: false,
@@ -771,9 +1046,19 @@ export const usePostStore = create<PostState>((set, get) => ({
       error: null,
       likedPostIds: {},
       commentsByPost: {},
+      commentCursorsByPost: {},
+      hiddenCommentIds: loadHiddenCommentIds(useAuthStore.getState().user?._id),
       loadingCommentsByPost: {},
-      sharedDeltaByPost: {},
+      loadingMoreCommentsByPost: {},
       focusTarget: null,
     });
   },
 }));
+
+useAuthStore.subscribe((state, prev) => {
+  if (prev.user && !state.user) {
+    usePostStore.getState().reset();
+  } else if (state.user && prev.user?._id !== state.user._id) {
+    usePostStore.getState().reset();
+  }
+});

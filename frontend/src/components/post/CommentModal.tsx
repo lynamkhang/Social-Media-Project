@@ -44,6 +44,7 @@ import {
   cn,
   formatOnlineTime,
   getEmojiSizeClass,
+  isOversizedMediaFile,
   normalizeMediaFile,
   REACTION_OPTIONS,
 } from "@/lib/utils";
@@ -580,12 +581,17 @@ const CommentComposer = memo(function CommentComposer({
   const addFiles = (incoming: File[]) => {
     if (incoming.length === 0) return;
 
-    const media = incoming
-      .filter((f) => f.type.startsWith("image/") || f.type.startsWith("video/"))
-      .map(normalizeMediaFile);
-
-    if (media.length < incoming.length) {
+    const validType = incoming.filter(
+      (f) => f.type.startsWith("image/") || f.type.startsWith("video/"),
+    );
+    if (validType.length < incoming.length) {
       toast.warning("Chỉ hỗ trợ tệp hình ảnh hoặc video.");
+    }
+    const media = validType
+      .filter((f) => !isOversizedMediaFile(f))
+      .map(normalizeMediaFile);
+    if (media.length < validType.length) {
+      toast.warning("Mỗi tệp hình ảnh hoặc video tối đa 20MB.");
     }
     if (media.length === 0) return;
 
@@ -833,7 +839,14 @@ export function CommentModal({
   const loadingComments = usePostStore((s) =>
     Boolean(s.loadingCommentsByPost[post._id]),
   );
+  const hasMoreComments = usePostStore((s) =>
+    Boolean(s.commentCursorsByPost[post._id]),
+  );
+  const loadingMoreComments = usePostStore((s) =>
+    Boolean(s.loadingMoreCommentsByPost[post._id]),
+  );
   const fetchComments = usePostStore((s) => s.fetchComments);
+  const fetchMoreComments = usePostStore((s) => s.fetchMoreComments);
   const toggleLike = usePostStore((s) => s.toggleLike);
   const addComment = usePostStore((s) => s.addComment);
   const editComment = usePostStore((s) => s.editComment);
@@ -1064,12 +1077,14 @@ export function CommentModal({
             {post.tags && post.tags.length > 0 ? (
               <div className="mt-2.5 flex flex-wrap gap-1.5">
                 {post.tags.map((tag) => (
-                  <span
+                  <Link
                     key={tag}
-                    className="rounded-full bg-secondary px-2.5 py-0.5 text-xs font-medium text-secondary-foreground"
+                    to={`/?tag=${encodeURIComponent(tag)}`}
+                    onClick={closeModal}
+                    className="rounded-full bg-secondary px-2.5 py-0.5 text-xs font-medium text-secondary-foreground hover:bg-primary/15 hover:text-primary transition-smooth"
                   >
                     #{tag}
-                  </span>
+                  </Link>
                 ))}
               </div>
             ) : null}
@@ -1137,7 +1152,22 @@ export function CommentModal({
                 Đang tải bình luận...
               </p>
             ) : rootComments.length > 0 ? (
-              <ul className="space-y-3">
+              <>
+                {hasMoreComments ? (
+                  <div className="mb-3 flex justify-center">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      loading={loadingMoreComments}
+                      onClick={() => void fetchMoreComments(post._id)}
+                      className="text-xs text-primary hover:text-primary"
+                    >
+                      Xem các bình luận trước đó
+                    </Button>
+                  </div>
+                ) : null}
+                <ul className="space-y-3">
                 {rootComments.map((comment) => {
                   const isCommentAuthor = Boolean(
                     currentUserId && comment.author._id === currentUserId,
@@ -1202,7 +1232,8 @@ export function CommentModal({
                     </li>
                   );
                 })}
-              </ul>
+                </ul>
+              </>
             ) : (
               <div className="flex flex-col items-center justify-center py-8 text-center">
                 <MessageCircle

@@ -12,10 +12,29 @@ export interface FetchPostsResponse {
   nextCursor: string | null;
 }
 
+export interface GetPostsFilters {
+  userId?: string;
+  q?: string;
+  tag?: string;
+}
+
 export const postService = {
-  async getPosts(cursor?: string | null, limit = 15): Promise<FetchPostsResponse> {
-    const params: { limit: number; cursor?: string } = { limit };
+  async getPosts(
+    cursor?: string | null,
+    limit = 15,
+    filters?: GetPostsFilters,
+  ): Promise<FetchPostsResponse> {
+    const params: {
+      limit: number;
+      cursor?: string;
+      userId?: string;
+      q?: string;
+      tag?: string;
+    } = { limit };
     if (cursor) params.cursor = cursor;
+    if (filters?.userId) params.userId = filters.userId;
+    if (filters?.q) params.q = filters.q;
+    if (filters?.tag) params.tag = filters.tag;
     const res = await api.get("/posts", { params });
     return res.data;
   },
@@ -62,9 +81,23 @@ export const postService = {
     return res.data;
   },
 
-  async getComments(postId: string): Promise<PostComment[]> {
-    const res = await api.get(`/posts/${postId}/comments`);
-    return res.data.comments;
+  async sharePost(postId: string): Promise<{ sharesCount: number }> {
+    const res = await api.post(`/posts/${postId}/share`);
+    return res.data;
+  },
+
+  async getComments(
+    postId: string,
+    cursor?: string | null,
+    limit = 30,
+  ): Promise<{ comments: PostComment[]; nextCursor: string | null }> {
+    const params: { limit: number; cursor?: string } = { limit };
+    if (cursor) params.cursor = cursor;
+    const res = await api.get(`/posts/${postId}/comments`, { params });
+    return {
+      comments: res.data.comments ?? [],
+      nextCursor: res.data.nextCursor ?? null,
+    };
   },
 
   async createComment(

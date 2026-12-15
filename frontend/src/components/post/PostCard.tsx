@@ -118,7 +118,7 @@ const PostCardBase = ({ post }: PostCardProps) => {
   };
 
   const handleShare = async () => {
-    const shareUrl = `${window.location.origin}/#post-${post._id}`;
+    const shareUrl = `${window.location.origin}/posts/${post._id}`;
     const shareTitle = `Bài viết của ${author.fullName} trên UITSocial`;
 
     try {
@@ -128,13 +128,13 @@ const PostCardBase = ({ post }: PostCardProps) => {
           text: caption.slice(0, 120) || shareTitle,
           url: shareUrl,
         });
-        sharePost(post._id);
+        void sharePost(post._id);
         return;
       }
 
       if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(shareUrl);
-        sharePost(post._id);
+        void sharePost(post._id);
         toast.success("Đã sao chép liên kết bài viết!");
         return;
       }
@@ -252,12 +252,13 @@ const PostCardBase = ({ post }: PostCardProps) => {
         {post.tags && post.tags.length > 0 ? (
           <div className="mt-2.5 flex flex-wrap gap-1.5">
             {post.tags.map((tag) => (
-              <span
+              <Link
                 key={tag}
-                className="rounded-full bg-secondary px-2.5 py-0.5 text-xs font-medium text-secondary-foreground"
+                to={`/?tag=${encodeURIComponent(tag)}`}
+                className="rounded-full bg-secondary px-2.5 py-0.5 text-xs font-medium text-secondary-foreground hover:bg-primary/15 hover:text-primary transition-smooth"
               >
                 #{tag}
-              </span>
+              </Link>
             ))}
           </div>
         ) : null}
