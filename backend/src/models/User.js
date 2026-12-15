@@ -74,5 +74,8 @@ const userSchema = new mongoose.Schema(
   }
 );
 
+userSchema.index({ fullName: 1 });
+userSchema.index({ createdAt: -1, _id: -1 });
+
 const User = mongoose.model("User", userSchema);
 export default User;
