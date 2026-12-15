@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { Link, useLocation } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import {
   Check,
   House,
+  LogOut,
   MessageCircle,
   Monitor,
   Moon,
@@ -26,7 +27,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
-import Signout from "../auth/Signout";
 import UserAvatar from "../profile/UserAvatar";
 import { NotificationPopover } from "./NotificationPopover";
 import { QuickSearchModal } from "./QuickSearchModal";
@@ -39,7 +39,9 @@ const THEME_OPTIONS: { value: ThemeMode; label: string; icon: typeof Sun }[] = [
 
 const Topbar = () => {
   const { pathname } = useLocation();
+  const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
+  const signOut = useAuthStore((s) => s.signOut);
   const { theme, resolvedTheme, setTheme } = useTheme();
   const [searchOpen, setSearchOpen] = useState(false);
 
@@ -264,7 +266,20 @@ const Topbar = () => {
                 ))}
 
                 <DropdownMenuSeparator />
-                <Signout />
+                <DropdownMenuItem
+                  variant="destructive"
+                  onSelect={async () => {
+                    try {
+                      await signOut();
+                      navigate("/signin");
+                    } catch (error) {
+                      console.error(error);
+                    }
+                  }}
+                >
+                  <LogOut aria-hidden="true" />
+                  <span>Đăng xuất</span>
+                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
