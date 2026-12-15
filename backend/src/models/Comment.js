@@ -78,7 +78,7 @@ const commentSchema = new mongoose.Schema(
 );
 
 commentSchema.index({ postId: 1, createdAt: 1, _id: 1 });
-commentSchema.index({ postId: 1, parentId: 1 });
+commentSchema.index({ postId: 1, parentId: 1, createdAt: -1, _id: -1 });
 
 const Comment = mongoose.model("Comment", commentSchema);
 export default Comment;

@@ -1,17 +1,26 @@
+import mongoose from "mongoose";
 import Post from "../models/Post.js";
 import PostLike from "../models/PostLike.js";
 import Comment, { COMMENT_REACTION_TYPES } from "../models/Comment.js";
+import Notification from "../models/Notification.js";
+import User from "../models/User.js";
 import {
   cleanupTempFiles,
   destroyCloudinaryMedia,
   uploadMediaFiles,
 } from "../utils/mediaHelper.js";
 import {
+  getBlockedUserIdsBidirectional,
   getFriendIds,
+  isBlockedBetween,
   isFriend,
   isValidObjectIdString,
 } from "../utils/friendHelper.js";
-import { buildCursor, parseCursorFilter } from "../utils/pagination.js";
+import {
+  buildCursor,
+  escapeRegex,
+  parseCursorFilter,
+} from "../utils/pagination.js";
 import { notifyUser } from "../utils/notificationHelper.js";
 
 const VALID_VISIBILITIES = ["public", "private", "friends"];
@@ -278,6 +287,7 @@ export const deletePost = async (req, res) => {
     destroyCloudinaryMedia([...(deleted.media || []), ...commentMedia]),
     PostLike.deleteMany({ postId }),
     Comment.deleteMany({ postId }),
+    Notification.deleteMany({ postId }),
   ]);
 
   return res.status(200).json({ message: "Đã xóa bài đăng thành công" });
@@ -285,16 +295,11 @@ export const deletePost = async (req, res) => {
 
 export const getPosts = async (req, res) => {
   const userId = req.user._id;
+  const userIdStr = userId.toString();
   const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 50);
-  const { cursor } = req.query;
+  const { cursor, userId: targetUserId, q, tag } = req.query ?? {};
 
-  const friendIds = await getFriendIds(userId);
-  const visibilityOr = [{ visibility: "public" }, { userId }];
-  if (friendIds.length > 0) {
-    visibilityOr.push({ visibility: "friends", userId: { $in: friendIds } });
-  }
-
-  const andClauses = [{ $or: visibilityOr }];
+  const andClauses = [];
 
   if (cursor) {
     const cursorFilter = parseCursorFilter(cursor);
@@ -302,6 +307,81 @@ export const getPosts = async (req, res) => {
       return res.status(400).json({ message: "Cursor không hợp lệ" });
     }
     andClauses.push(cursorFilter);
+  }
+
+  if (q !== undefined && q !== "") {
+    if (typeof q !== "string" || q.trim().length > 100) {
+      return res.status(400).json({ message: "Từ khóa tìm kiếm tối đa 100 ký tự" });
+    }
+    const trimmedQ = q.trim();
+    if (trimmedQ) {
+      const regex = new RegExp(escapeRegex(trimmedQ), "i");
+      andClauses.push({ $or: [{ caption: regex }, { tags: regex }] });
+    }
+  }
+
+  if (tag !== undefined && tag !== "") {
+    if (typeof tag !== "string") {
+      return res.status(400).json({ message: "Thẻ tìm kiếm không hợp lệ" });
+    }
+    const normalizedTag = tag.replace(/^#/, "").trim();
+    if (normalizedTag.length > MAX_TAG_LENGTH) {
+      return res.status(400).json({ message: `Thẻ tối đa ${MAX_TAG_LENGTH} ký tự` });
+    }
+    if (normalizedTag) {
+      andClauses.push({
+        tags: new RegExp(`^${escapeRegex(normalizedTag)}$`, "i"),
+      });
+    }
+  }
+
+  if (targetUserId !== undefined && targetUserId !== "") {
+    if (!isValidObjectIdString(targetUserId)) {
+      return res.status(400).json({ message: "ID người dùng không hợp lệ" });
+    }
+
+    if (targetUserId === userIdStr) {
+      andClauses.push({ userId });
+    } else {
+      const [blocked, targetUser, isFriendUser] = await Promise.all([
+        isBlockedBetween(userId, targetUserId),
+        User.findById(targetUserId).select("isPrivate").lean(),
+        isFriend(userId, targetUserId),
+      ]);
+
+      if (blocked || !targetUser || (targetUser.isPrivate && !isFriendUser)) {
+        return res.status(200).json({ posts: [], nextCursor: null });
+      }
+
+      andClauses.push({
+        userId: new mongoose.Types.ObjectId(targetUserId),
+        visibility: isFriendUser ? { $in: ["public", "friends"] } : "public",
+      });
+    }
+  } else {
+    const [friendIds, blockedIds] = await Promise.all([
+      getFriendIds(userId),
+      getBlockedUserIdsBidirectional(userId),
+    ]);
+    const blockedSet = new Set(blockedIds);
+    const visibleFriendIds = friendIds.filter((id) => !blockedSet.has(id));
+
+    const visibilityOr = [{ visibility: "public" }, { userId }];
+    if (visibleFriendIds.length > 0) {
+      visibilityOr.push({
+        visibility: "friends",
+        userId: { $in: visibleFriendIds },
+      });
+    }
+    andClauses.push({ $or: visibilityOr });
+
+    if (blockedIds.length > 0) {
+      andClauses.push({
+        userId: {
+          $nin: blockedIds.map((id) => new mongoose.Types.ObjectId(id)),
+        },
+      });
+    }
   }
 
   const query = { isArchived: false, $and: andClauses };
@@ -363,6 +443,34 @@ export const getPostById = async (req, res) => {
   return res.status(200).json({ post: { ...post, isLiked: Boolean(liked) } });
 };
 
+export const sharePost = async (req, res) => {
+  const { postId } = req.params;
+  const userId = req.user._id;
+
+  if (!isValidObjectIdString(postId)) {
+    return res.status(400).json({ message: "ID bài đăng không hợp lệ" });
+  }
+
+  const access = await findAccessiblePost(postId, userId);
+  if (access.status) {
+    return res.status(access.status).json({ message: access.message });
+  }
+
+  const updated = await Post.findByIdAndUpdate(
+    postId,
+    { $inc: { sharesCount: 1 } },
+    { new: true },
+  )
+    .select("sharesCount")
+    .lean();
+
+  if (!updated) {
+    return res.status(404).json({ message: "Không tìm thấy bài đăng" });
+  }
+
+  return res.status(200).json({ sharesCount: updated.sharesCount ?? 1 });
+};
+
 export const normalizeCommentContent = (raw, hasMedia = false) => {
   if (raw === undefined || raw === null || raw === "") {
     if (hasMedia) return { value: "" };
@@ -388,10 +496,11 @@ const findAccessiblePost = async (postId, userId) => {
     .select("userId visibility likesCount commentsCount")
     .lean();
   if (!post) return { status: 404, message: "Không tìm thấy bài đăng" };
-  if (
-    post.visibility === "public" ||
-    post.userId.toString() === userId.toString()
-  ) {
+  const isOwner = post.userId.toString() === userId.toString();
+  if (!isOwner && (await isBlockedBetween(userId, post.userId))) {
+    return { status: 404, message: "Không tìm thấy bài đăng" };
+  }
+  if (post.visibility === "public" || isOwner) {
     return { post };
   }
   if (post.visibility === "friends" && (await isFriend(userId, post.userId))) {
@@ -539,10 +648,19 @@ export const toggleLike = async (req, res) => {
 
 export const getComments = async (req, res) => {
   const { postId } = req.params;
+  const { cursor, limit = 30 } = req.query ?? {};
   const userId = req.user._id;
 
   if (!isValidObjectIdString(postId)) {
     return res.status(400).json({ message: "ID bài đăng không hợp lệ" });
+  }
+
+  let cursorFilter = null;
+  if (cursor) {
+    cursorFilter = parseCursorFilter(cursor);
+    if (!cursorFilter) {
+      return res.status(400).json({ message: "Cursor không hợp lệ" });
+    }
   }
 
   const access = await findAccessiblePost(postId, userId);
@@ -550,45 +668,51 @@ export const getComments = async (req, res) => {
     return res.status(access.status).json({ message: access.message });
   }
 
+  const parsedLimit = Math.min(Math.max(Number(limit) || 30, 1), 50);
   const isPostOwner = access.post.userId.toString() === userId.toString();
-  const commentFilter = isPostOwner
-    ? { postId }
-    : { postId, $or: [{ isHidden: { $ne: true } }, { userId }] };
+  const visibilityClause = isPostOwner
+    ? {}
+    : { $or: [{ isHidden: { $ne: true } }, { userId }] };
 
-  const [rawComments, hiddenRoots] = await Promise.all([
-    Comment.find(commentFilter)
-      .sort({ createdAt: 1, _id: 1 })
-      .limit(200)
-      .populate("userId", "username fullName avatarUrl")
-      .populate("replyToUserId", "username fullName")
-      .lean(),
-    isPostOwner
-      ? Promise.resolve([])
-      : Comment.find({ postId, parentId: null, isHidden: true })
-          .select("_id userId")
-          .lean(),
-  ]);
+  const rootClauses = [{ postId, parentId: null }];
+  if (!isPostOwner) rootClauses.push(visibilityClause);
+  if (cursorFilter) rootClauses.push(cursorFilter);
 
-  const hiddenRootIdsForViewer = new Set(
-    hiddenRoots
-      .filter((r) => r.userId.toString() !== userId.toString())
-      .map((r) => r._id.toString()),
-  );
+  const rawRoots = await Comment.find({ $and: rootClauses })
+    .sort({ createdAt: -1, _id: -1 })
+    .limit(parsedLimit + 1)
+    .populate("userId", "username fullName avatarUrl")
+    .populate("replyToUserId", "username fullName")
+    .lean();
 
-  const visibleComments =
-    hiddenRootIdsForViewer.size > 0
-      ? rawComments.filter(
-          (c) =>
-            !c.parentId ||
-            !hiddenRootIdsForViewer.has(c.parentId.toString()) ||
-            c.userId?._id?.toString() === userId.toString(),
-        )
-      : rawComments;
+  let nextCursor = null;
+  if (rawRoots.length > parsedLimit) {
+    rawRoots.pop();
+    nextCursor = buildCursor(rawRoots[rawRoots.length - 1]);
+  }
+  rawRoots.reverse();
+
+  const rootIds = rawRoots.map((r) => r._id);
+  const rawReplies =
+    rootIds.length > 0
+      ? await Comment.find({
+          postId,
+          parentId: { $in: rootIds },
+          ...visibilityClause,
+        })
+          .sort({ createdAt: 1, _id: 1 })
+          .populate("userId", "username fullName avatarUrl")
+          .populate("replyToUserId", "username fullName")
+          .lean()
+      : [];
+
+  const visibleComments = [...rawRoots, ...rawReplies];
 
   return res.status(200).json({
     comments: visibleComments.map((c) =>
       formatComment(c, undefined, userId, null, isPostOwner),
     ),
+    nextCursor,
   });
 };
 
@@ -922,16 +1046,17 @@ export const deleteComment = async (req, res) => {
 
   let removedCount = 1;
   const mediaToDestroy = [...(deleted.media || [])];
+  const deletedCommentIds = [deleted._id];
   if (!deleted.parentId) {
-    const childWithMedia = await Comment.find({
+    const childComments = await Comment.find({
       postId,
       parentId: commentId,
-      "media.0": { $exists: true },
     })
-      .select("media")
+      .select("_id media")
       .lean();
-    for (const c of childWithMedia) {
-      mediaToDestroy.push(...(c.media || []));
+    for (const c of childComments) {
+      deletedCommentIds.push(c._id);
+      if (c.media?.length) mediaToDestroy.push(...c.media);
     }
     const childResult = await Comment.deleteMany({ postId, parentId: commentId });
     removedCount += childResult.deletedCount ?? 0;
@@ -954,6 +1079,7 @@ export const deleteComment = async (req, res) => {
       .select("commentsCount")
       .lean(),
     destroyCloudinaryMedia(mediaToDestroy),
+    Notification.deleteMany({ postId, commentId: { $in: deletedCommentIds } }),
   ]);
 
   return res.status(200).json({

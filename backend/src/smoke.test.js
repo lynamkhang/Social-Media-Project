@@ -2,13 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import mongoose from "mongoose";
 import { isValidObjectIdString, toPair } from "./utils/friendHelper.js";
-import { buildCursor, parseCursorFilter } from "./utils/pagination.js";
+import { buildCursor, escapeRegex, parseCursorFilter } from "./utils/pagination.js";
 import { createRateLimit } from "./middlewares/rateLimit.js";
 import { errorHandler } from "./middlewares/errorHandler.js";
 import {
   formatComment,
+  getComments,
   getPostById,
+  getPosts,
   normalizeCommentContent,
+  sharePost,
   summarizeCommentReactions,
   toggleLike,
   createComment,
@@ -29,6 +32,16 @@ import {
   declineGroupInvite,
   markNotificationsRead,
 } from "./controllers/notificationController.js";
+import {
+  blockUser,
+  deleteAccount,
+  searchUsers,
+  unblockUser,
+  updateAvatar,
+  updateProfile,
+} from "./controllers/userController.js";
+import { changePassword } from "./controllers/authController.js";
+import { cancelFriendRequest } from "./controllers/friendController.js";
 
 test("isValidObjectIdString rejects 12-char strings and non-hex values", () => {
   assert.equal(isValidObjectIdString("507f1f77bcf86cd799439011"), true);
@@ -376,4 +389,196 @@ test("comment reply, reaction, and message reply reject invalid ids/types before
   const r12 = makeRes();
   await toggleHideComment({ params: { postId: validId, commentId: validId }, body: { hidden: "yes" }, user }, r12);
   assert.equal(r12.statusCode, 400);
+});
+
+test("createRateLimit preserves active lockouts under key flood and getComments rejects bad cursor", async () => {
+  const makeRes = () => {
+    const headers = {};
+    return {
+      statusCode: 200,
+      headers,
+      body: null,
+      setHeader(k, v) {
+        headers[k.toLowerCase()] = v;
+      },
+      status(c) {
+        this.statusCode = c;
+        return this;
+      },
+      json(b) {
+        this.body = b;
+        return this;
+      },
+    };
+  };
+
+  // Lock out attacker IP first
+  const limiter = createRateLimit(1, 60_000);
+  const attackerReq = { ip: "9.9.9.9", baseUrl: "/api/auth", path: "/signin" };
+  limiter(attackerReq, makeRes(), () => {});
+  const lockedBefore = makeRes();
+  limiter(attackerReq, lockedBefore, () => {});
+  assert.equal(lockedBefore.statusCode, 429);
+
+  // Flood > MAX_BUCKETS unique keys
+  for (let i = 0; i < 10_050; i++) {
+    limiter({ ip: `10.0.${Math.floor(i / 256)}.${i % 256}`, baseUrl: "/api/auth", path: "/signin" }, makeRes(), () => {});
+  }
+
+  // Attacker must STILL be rate-limited (lockout bucket not evicted by fresh 1-hit keys)
+  const lockedAfter = makeRes();
+  limiter(attackerReq, lockedAfter, () => {});
+  assert.equal(lockedAfter.statusCode, 429);
+
+  // getComments must reject invalid cursor before DB access
+  const badCursorRes = makeRes();
+  await getComments(
+    {
+      params: { postId: "507f1f77bcf86cd799439012" },
+      query: { cursor: "not-a-valid-cursor" },
+      user: { _id: "507f1f77bcf86cd799439011" },
+    },
+    badCursorRes,
+  );
+  assert.equal(badCursorRes.statusCode, 400);
+});
+
+test("profile update, avatar, block, cancel request, and profile posts validate inputs before DB", async () => {
+  const makeRes = () => ({
+    statusCode: 200,
+    body: null,
+    status(c) {
+      this.statusCode = c;
+      return this;
+    },
+    json(b) {
+      this.body = b;
+      return this;
+    },
+  });
+  const uid = "507f1f77bcf86cd799439011";
+  const user = { _id: uid };
+
+  const rEmpty = makeRes();
+  await updateProfile({ body: {}, user }, rEmpty);
+  assert.equal(rEmpty.statusCode, 400);
+
+  const rBadGender = makeRes();
+  await updateProfile({ body: { gender: "robot" }, user }, rBadGender);
+  assert.equal(rBadGender.statusCode, 400);
+
+  const rBadPrivate = makeRes();
+  await updateProfile({ body: { isPrivate: "yes" }, user }, rBadPrivate);
+  assert.equal(rBadPrivate.statusCode, 400);
+
+  const rFutureDob = makeRes();
+  await updateProfile({ body: { dateOfBirth: "2999-01-01" }, user }, rFutureDob);
+  assert.equal(rFutureDob.statusCode, 400);
+
+  const rNoFile = makeRes();
+  await updateAvatar({ file: null, user }, rNoFile);
+  assert.equal(rNoFile.statusCode, 400);
+
+  const rSelfBlock = makeRes();
+  await blockUser({ params: { targetUserId: uid }, user }, rSelfBlock);
+  assert.equal(rSelfBlock.statusCode, 400);
+
+  const rBadBlock = makeRes();
+  await blockUser({ params: { targetUserId: "bad" }, user }, rBadBlock);
+  assert.equal(rBadBlock.statusCode, 400);
+
+  const rBadUnblock = makeRes();
+  await unblockUser({ params: { targetUserId: "bad" }, user }, rBadUnblock);
+  assert.equal(rBadUnblock.statusCode, 400);
+
+  const rBadCancel = makeRes();
+  await cancelFriendRequest({ params: { requestId: "bad" }, user }, rBadCancel);
+  assert.equal(rBadCancel.statusCode, 400);
+
+  const rBadProfilePosts = makeRes();
+  await getPosts({ query: { userId: "not-hex" }, user }, rBadProfilePosts);
+  assert.equal(rBadProfilePosts.statusCode, 400);
+});
+
+test("escapeRegex, searchUsers, post search filters, and sharePost validate inputs before DB", async () => {
+  assert.equal(escapeRegex("a+b*(c)?[d]"), "a\\+b\\*\\(c\\)\\?\\[d\\]");
+
+  const makeRes = () => ({
+    statusCode: 200,
+    body: null,
+    status(c) {
+      this.statusCode = c;
+      return this;
+    },
+    json(b) {
+      this.body = b;
+      return this;
+    },
+  });
+  const user = { _id: "507f1f77bcf86cd799439011" };
+
+  const rEmptySearch = makeRes();
+  await searchUsers({ query: { q: "   " }, user }, rEmptySearch);
+  assert.equal(rEmptySearch.statusCode, 200);
+  assert.deepEqual(rEmptySearch.body, { users: [], nextCursor: null });
+
+  const rLongSearch = makeRes();
+  await searchUsers({ query: { q: "x".repeat(81) }, user }, rLongSearch);
+  assert.equal(rLongSearch.statusCode, 400);
+
+  const rBadSearchCursor = makeRes();
+  await searchUsers({ query: { q: "an", cursor: "bad-cursor" }, user }, rBadSearchCursor);
+  assert.equal(rBadSearchCursor.statusCode, 400);
+
+  const rLongPostQ = makeRes();
+  await getPosts({ query: { q: "x".repeat(101) }, user }, rLongPostQ);
+  assert.equal(rLongPostQ.statusCode, 400);
+
+  const rLongTag = makeRes();
+  await getPosts({ query: { tag: "t".repeat(51) }, user }, rLongTag);
+  assert.equal(rLongTag.statusCode, 400);
+
+  const rBadShare = makeRes();
+  await sharePost({ params: { postId: "not-hex" }, user }, rBadShare);
+  assert.equal(rBadShare.statusCode, 400);
+});
+
+test("changePassword and deleteAccount reject invalid payloads before DB access", async () => {
+  const makeRes = () => ({
+    statusCode: 200,
+    body: null,
+    status(c) {
+      this.statusCode = c;
+      return this;
+    },
+    json(b) {
+      this.body = b;
+      return this;
+    },
+  });
+  const user = { _id: "507f1f77bcf86cd799439011" };
+
+  const r1 = makeRes();
+  await changePassword({ body: { currentPassword: "", newPassword: "newpassword" }, user }, r1);
+  assert.equal(r1.statusCode, 400);
+
+  const r2 = makeRes();
+  await changePassword({ body: { currentPassword: "oldpassword", newPassword: "123" }, user }, r2);
+  assert.equal(r2.statusCode, 400);
+
+  const r3 = makeRes();
+  await changePassword({ body: { currentPassword: "oldpassword", newPassword: "a".repeat(73) }, user }, r3);
+  assert.equal(r3.statusCode, 400);
+
+  const r4 = makeRes();
+  await changePassword({ body: { currentPassword: "samepass", newPassword: "samepass" }, user }, r4);
+  assert.equal(r4.statusCode, 400);
+
+  const r5 = makeRes();
+  await deleteAccount({ body: {}, user }, r5);
+  assert.equal(r5.statusCode, 400);
+
+  const r6 = makeRes();
+  await deleteAccount({ body: { password: 123456 }, user }, r6);
+  assert.equal(r6.statusCode, 400);
 });
