@@ -3,6 +3,7 @@ import path from "path";
 import fs from "fs";
 import fsp from "fs/promises";
 import { fileURLToPath } from "url";
+import { cleanupTempFiles } from "../utils/mediaHelper.js";
 
 // backend/uploads — resolved from this file so it does not depend on the
 // directory the server is started from. Multer does NOT create the folder
@@ -74,5 +75,23 @@ const upload = multer({
     files: 10,
   },
 });
+
+// Ensure temp files are cleaned up even if downstream middleware rejects or client aborts
+export const cleanupOnFinish = (req, res, next) => {
+  let cleaned = false;
+  const runCleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    const files = Array.isArray(req.files)
+      ? req.files
+      : req.file
+        ? [req.file]
+        : [];
+    if (files.length > 0) void cleanupTempFiles(files);
+  };
+  res.on("finish", runCleanup);
+  res.on("close", runCleanup);
+  next();
+};
 
 export default upload;

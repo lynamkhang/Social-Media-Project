@@ -27,3 +27,6 @@ export const parseCursorFilter = (cursor) => {
 
 export const buildCursor = (doc) =>
   `${doc.createdAt.toISOString()}|${doc._id.toString()}`;
+
+export const escapeRegex = (value) =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

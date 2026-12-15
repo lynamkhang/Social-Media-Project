@@ -11,7 +11,7 @@ const REFRESH_GRACE_WINDOW_MS = 10 * 1000; // 10s grace for concurrent multi-tab
 const MAX_SESSIONS_PER_USER = 10;
 
 const isProd = process.env.NODE_ENV === "production";
-const REFRESH_COOKIE_OPTIONS = {
+export const REFRESH_COOKIE_OPTIONS = {
   httpOnly: true,
   secure: isProd,
   sameSite: process.env.COOKIE_SAME_SITE || (isProd ? "none" : "lax"),
@@ -245,4 +245,64 @@ export const refreshToken = async (req, res) => {
   await Session.deleteOne({ refreshToken: tokenHash });
   res.clearCookie("refreshToken", REFRESH_COOKIE_OPTIONS);
   return res.status(403).json({ message: "Token not valid or expires" });
+};
+
+export const changePassword = async (req, res) => {
+  const { currentPassword, newPassword } = req.body ?? {};
+  const userId = req.user._id;
+
+  if (
+    typeof currentPassword !== "string" ||
+    typeof newPassword !== "string" ||
+    !currentPassword ||
+    !newPassword
+  ) {
+    return res
+      .status(400)
+      .json({ message: "Vui lòng nhập đầy đủ mật khẩu hiện tại và mật khẩu mới" });
+  }
+
+  if (newPassword.length < 6 || Buffer.byteLength(newPassword, "utf8") > 72) {
+    return res
+      .status(400)
+      .json({ message: "Mật khẩu mới phải có từ 6 đến 72 byte" });
+  }
+
+  if (currentPassword === newPassword) {
+    return res
+      .status(400)
+      .json({ message: "Mật khẩu mới phải khác mật khẩu hiện tại" });
+  }
+
+  const user = await User.findById(userId).select("passwordHash");
+  if (!user) {
+    return res.status(404).json({ message: "Người dùng không tồn tại" });
+  }
+
+  const currentTooLong = Buffer.byteLength(currentPassword, "utf8") > 72;
+  const isMatch = currentTooLong
+    ? false
+    : await bcrypt.compare(currentPassword, user.passwordHash);
+
+  if (!isMatch) {
+    return res
+      .status(401)
+      .json({ message: "Mật khẩu hiện tại không chính xác" });
+  }
+
+  user.passwordHash = await bcrypt.hash(newPassword, 10);
+  await user.save();
+
+  // Revoke sessions on other devices while preserving the current session cookie if present
+  const currentToken = req.cookies?.refreshToken;
+  if (typeof currentToken === "string" && currentToken) {
+    await Session.deleteMany({
+      userId,
+      refreshToken: { $ne: hashToken(currentToken) },
+    });
+  } else {
+    await Session.deleteMany({ userId });
+  }
+
+  return res.status(200).json({ message: "Đổi mật khẩu thành công" });
 };

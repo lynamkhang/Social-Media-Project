@@ -123,6 +123,9 @@ process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
 
 cleanupStaleUploads();
+setInterval(() => {
+  void cleanupStaleUploads();
+}, 30 * 60 * 1000).unref();
 
 connectDB().then(() => {
   server.listen(PORT, () => {
