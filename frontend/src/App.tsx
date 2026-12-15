@@ -14,6 +14,9 @@ const HomePage = lazy(() => import("./pages/HomePage"));
 const FriendPage = lazy(() => import("./pages/FriendPage"));
 const ChatPage = lazy(() => import("./pages/ChatPage"));
 const Profile = lazy(() => import("./pages/Profile"));
+const PostDetailPage = lazy(() => import("./pages/PostDetailPage"));
+const SettingsPage = lazy(() => import("./pages/SettingsPage"));
+const NotFoundPage = lazy(() => import("./pages/NotFoundPage"));
 
 function App() {
   const isAuthenticated = useAuthStore((s) => Boolean(s.accessToken));
@@ -65,8 +68,13 @@ function App() {
                 <Route path="/chat" element={<ChatPage />} />
                 <Route path="/profile" element={<Profile />} />
                 <Route path="/profile/:identifier" element={<Profile />} />
+                <Route path="/posts/:postId" element={<PostDetailPage />} />
+                <Route path="/settings" element={<SettingsPage />} />
+                <Route path="*" element={<NotFoundPage />} />
               </Route>
             </Route>
+
+            <Route path="*" element={<NotFoundPage />} />
           </Routes>
         </Suspense>
       </BrowserRouter>

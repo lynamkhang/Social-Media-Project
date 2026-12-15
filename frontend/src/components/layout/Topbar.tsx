@@ -7,6 +7,7 @@ import {
   Monitor,
   Moon,
   Search,
+  Settings,
   Sun,
   User as UserIcon,
   Users,
@@ -235,6 +236,12 @@ const Topbar = () => {
                   <Link to="/profile">
                     <UserIcon aria-hidden="true" />
                     <span>Trang cá nhân</span>
+                  </Link>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link to="/settings">
+                    <Settings aria-hidden="true" />
+                    <span>Cài đặt &amp; Quyền riêng tư</span>
                   </Link>
                 </DropdownMenuItem>
 
