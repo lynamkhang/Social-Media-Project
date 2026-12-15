@@ -30,6 +30,10 @@ export const friendService = {
     await api.post(`/friends/requests/${requestId}/decline`);
   },
 
+  cancelRequest: async (requestId: string) => {
+    await api.delete(`/friends/requests/${requestId}`);
+  },
+
   unfriend: async (friendId: string) => {
     const res = await api.delete(`/friends/${friendId}`);
     return res.data;

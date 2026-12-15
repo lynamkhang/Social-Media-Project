@@ -2,6 +2,8 @@ import { create } from "zustand";
 import { toast } from "sonner";
 import { friendService } from "@/services/friendService";
 import type { FriendState } from "@/types/friend";
+import { extractApiErrorMessage } from "@/lib/utils";
+import { useAuthStore } from "./useAuthStore";
 
 export const useFriendStore = create<FriendState>((set, get) => ({
   friends: [],
@@ -71,7 +73,7 @@ export const useFriendStore = create<FriendState>((set, get) => ({
       toast.success("Đã gửi lời mời kết bạn");
     } catch (error) {
       console.error("Send request error:", error);
-      toast.error("Gửi lời mời thất bại");
+      toast.error(extractApiErrorMessage(error, "Gửi lời mời thất bại"));
     }
   },
 
@@ -102,7 +104,20 @@ export const useFriendStore = create<FriendState>((set, get) => ({
       toast.success("Đã từ chối lời mời");
     } catch (error) {
       console.error("Decline request error:", error);
-      toast.error("Từ chối lời mời thất bại");
+      toast.error(extractApiErrorMessage(error, "Từ chối lời mời thất bại"));
+    }
+  },
+
+  cancelRequest: async (requestId) => {
+    try {
+      await friendService.cancelRequest(requestId);
+      set({
+        sentRequests: get().sentRequests.filter((r) => r._id !== requestId),
+      });
+      toast.success("Đã thu hồi lời mời kết bạn");
+    } catch (error) {
+      console.error("Cancel request error:", error);
+      toast.error(extractApiErrorMessage(error, "Thu hồi lời mời thất bại"));
     }
   },
 
@@ -136,4 +151,25 @@ export const useFriendStore = create<FriendState>((set, get) => ({
       receivedRequests: state.receivedRequests.filter((r) => r._id !== requestId),
     }));
   },
+
+  reset: () => {
+    set({
+      friends: [],
+      receivedRequests: [],
+      sentRequests: [],
+      suggestions: [],
+      loading: false,
+      friendsLoading: false,
+      requestsLoading: false,
+      suggestionsLoading: false,
+    });
+  },
 }));
+
+useAuthStore.subscribe((state, prev) => {
+  if (prev.user && !state.user) {
+    useFriendStore.getState().reset();
+  } else if (state.user && prev.user?._id !== state.user._id) {
+    useFriendStore.getState().reset();
+  }
+});

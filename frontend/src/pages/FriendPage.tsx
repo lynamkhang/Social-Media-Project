@@ -79,6 +79,7 @@ const FriendPage = () => {
     sendRequest,
     acceptRequest,
     declineRequest,
+    cancelRequest,
     unfriend,
   } = useFriendStore();
 
@@ -418,6 +419,20 @@ const FriendPage = () => {
                           </p>
                         </div>
                       </Link>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        loading={busyId === `cancel-${req._id}`}
+                        onClick={() =>
+                          runAction(`cancel-${req._id}`, () =>
+                            cancelRequest(req._id),
+                          )
+                        }
+                        className="shrink-0"
+                      >
+                        Thu hồi
+                      </Button>
                     </Card>
                   ))}
                 </div>

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ImagePlus, Reply, SendHorizontal, X } from "lucide-react";
 import { toast } from "sonner";
-import { cn, normalizeMediaFile } from "@/lib/utils";
+import { cn, isOversizedMediaFile, normalizeMediaFile } from "@/lib/utils";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useChatStore } from "@/stores/useChatStore";
 import { useFriendStore } from "@/stores/useFriendStore";
@@ -80,12 +80,17 @@ const MessageInput = ({ selectedConvo }: { selectedConvo: Conversation }) => {
   const addFiles = (incoming: File[]) => {
     if (incoming.length === 0) return;
 
-    const media = incoming
-      .filter((f) => f.type.startsWith("image/") || f.type.startsWith("video/"))
-      .map(normalizeMediaFile);
-
-    if (media.length < incoming.length) {
+    const validType = incoming.filter(
+      (f) => f.type.startsWith("image/") || f.type.startsWith("video/"),
+    );
+    if (validType.length < incoming.length) {
       toast.warning("Chỉ hỗ trợ tệp hình ảnh hoặc video.");
+    }
+    const media = validType
+      .filter((f) => !isOversizedMediaFile(f))
+      .map(normalizeMediaFile);
+    if (media.length < validType.length) {
+      toast.warning("Mỗi tệp hình ảnh hoặc video tối đa 20MB.");
     }
     if (media.length === 0) return;
 

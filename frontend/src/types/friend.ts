@@ -33,7 +33,9 @@ export interface FriendState {
   sendRequest: (toUserId: string, message?: string) => Promise<void>;
   acceptRequest: (requestId: string) => Promise<void>;
   declineRequest: (requestId: string) => Promise<void>;
+  cancelRequest: (requestId: string) => Promise<void>;
   unfriend: (friendId: string) => Promise<void>;
   receiveRequest: (request: FriendRequestItem) => void;
   removeRequest: (requestId: string) => void;
+  reset: () => void;
 }

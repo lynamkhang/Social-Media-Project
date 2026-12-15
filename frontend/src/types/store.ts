@@ -16,6 +16,7 @@ export interface AuthState {
   loading: boolean;
 
   setAccessToken: (accessToken: string) => void;
+  setUser: (user: User | null) => void;
   clearState: () => void;
 
   signUp: (
@@ -29,7 +30,7 @@ export interface AuthState {
 
   signOut: () => Promise<void>;
   fetchMe: () => Promise<void>;
-  refresh: () => Promise<void>;
+  refresh: (options?: { silent?: boolean }) => Promise<void>;
 }
 
 export interface ChatState {
@@ -66,6 +67,7 @@ export interface ChatState {
   selectConversation: (convo: Conversation) => Promise<void>;
   fetchConversations: () => Promise<void>;
   fetchMessages: (conversationId?: string) => Promise<void>;
+  syncActiveMessages: (conversationId?: string) => Promise<void>;
   sendDirectMessage: (
     recipientId: string,
     content: string,

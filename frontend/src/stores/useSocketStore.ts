@@ -25,6 +25,17 @@ export const useSocketStore = create<SocketState>((set, get) => ({
 
     set({ socket });
 
+    socket.io.on("reconnect", () => {
+      const chat = useChatStore.getState();
+      void chat.fetchConversations();
+      if (chat.activeConversationId && !chat.activeConversationId.startsWith("draft-")) {
+        void chat.syncActiveMessages(chat.activeConversationId);
+      }
+      void useNotificationStore.getState().fetchNotifications();
+      void useFriendStore.getState().fetchFriends();
+      void useFriendStore.getState().fetchRequests();
+    });
+
     socket.on("connect_error", async (err) => {
       if (err.message !== "Unauthorized") return;
       try {
@@ -95,6 +106,12 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     });
 
     socket.on("friend-request-declined", ({ requestId }) => {
+      if (requestId) {
+        useFriendStore.getState().removeRequest(requestId);
+      }
+    });
+
+    socket.on("friend-request-cancelled", ({ requestId }) => {
       if (requestId) {
         useFriendStore.getState().removeRequest(requestId);
       }

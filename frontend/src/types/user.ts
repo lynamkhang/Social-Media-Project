@@ -8,17 +8,38 @@ export interface User {
   coverPhotoUrl?: string;
   coverPhotoId?: string;
   bio?: string;
-  dateOfBirth?: Date;
+  dateOfBirth?: string | null;
   gender?: string;
   interests?: string[];
+  location?: {
+    city?: string;
+    country?: string;
+  };
+  isVerified: boolean;
+  isPrivate: boolean;
+  followersCount?: number;
+  followingCount?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UpdateProfilePayload {
+  fullName?: string;
+  bio?: string;
+  gender?: string;
+  dateOfBirth?: string | null;
   location?: {
     city: string;
     country: string;
   };
-  isVerified: boolean;
-  isPrivate: boolean;
-  followersCount: number;
-  followingCount: number;
-  createdAt: string;
-  updatedAt: string;
+  interests?: string[];
+  isPrivate?: boolean;
+}
+
+export interface BlockedUserItem {
+  _id: string;
+  username: string;
+  fullName: string;
+  avatarUrl?: string;
+  blockedAt: string;
 }

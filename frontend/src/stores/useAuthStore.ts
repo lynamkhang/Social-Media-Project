@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { toast } from "sonner";
 import { authService } from "@/services/authService";
+import { refreshAccessToken } from "@/lib/axios";
+import { extractApiErrorMessage } from "@/lib/utils";
 import type { AuthState } from "@/types/store";
 import { persist } from "zustand/middleware";
 
@@ -13,6 +15,10 @@ export const useAuthStore = create<AuthState>()(
 
       setAccessToken: (accessToken: string) => {
         set({ accessToken });
+      },
+
+      setUser: (user) => {
+        set({ user });
       },
 
       clearState: () => {
@@ -30,7 +36,9 @@ export const useAuthStore = create<AuthState>()(
           toast.success("Đăng ký thành công! Vui lòng đăng nhập.");
         } catch (error) {
           console.error("Sign up error:", error);
-          toast.error("Đăng ký thất bại. Vui lòng thử lại.");
+          toast.error(
+            extractApiErrorMessage(error, "Đăng ký thất bại. Vui lòng thử lại."),
+          );
           throw error;
         } finally {
           set({ loading: false });
@@ -55,7 +63,9 @@ export const useAuthStore = create<AuthState>()(
           toast.success("Đăng nhập thành công!");
         } catch (error) {
           console.error("Sign in error:", error);
-          toast.error("Đăng nhập thất bại. Vui lòng thử lại.");
+          toast.error(
+            extractApiErrorMessage(error, "Đăng nhập thất bại. Vui lòng thử lại."),
+          );
           throw error;
         } finally {
           set({ loading: false });
@@ -86,14 +96,16 @@ export const useAuthStore = create<AuthState>()(
           set({ loading: false });
         }
       },
-      refresh: async () => {
+      refresh: async (options) => {
         try {
           set({ loading: true });
-          const accessToken = await authService.refresh();
+          const accessToken = await refreshAccessToken();
           get().setAccessToken(accessToken);
         } catch (error) {
-          console.error("Refresh token error:", error);
-          toast.error("Session expired. Please sign in again.");
+          if (!options?.silent) {
+            console.error("Refresh token error:", error);
+            toast.error("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
+          }
           get().clearState();
         } finally {
           set({ loading: false });

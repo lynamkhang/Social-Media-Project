@@ -17,6 +17,7 @@ import { persist } from "zustand/middleware";
 
 const msgReactSeq: Record<string, number> = {};
 const msgReactBaseline: Record<string, MessageReaction[]> = {};
+const fetchingMessagesConvoIds = new Set<string>();
 
 const normalizeReactions = (raw?: MessageReaction[]): MessageReaction[] =>
   (raw ?? []).map((r) => ({
@@ -300,6 +301,7 @@ export const useChatStore = create<ChatState>()(
       reset: () => {
         for (const k of Object.keys(msgReactSeq)) delete msgReactSeq[k];
         for (const k of Object.keys(msgReactBaseline)) delete msgReactBaseline[k];
+        fetchingMessagesConvoIds.clear();
         set({
           conversations: [],
           messages: {},
@@ -327,13 +329,14 @@ export const useChatStore = create<ChatState>()(
         const { user } = useAuthStore.getState();
 
         const convoId = conversationId ?? activeConversationId;
-        if (!convoId) return;
+        if (!convoId || fetchingMessagesConvoIds.has(convoId)) return;
 
         const current = messages?.[convoId];
         const nextCursor =
           current?.nextCursor === undefined ? "" : current?.nextCursor;
         if (nextCursor === null) return;
 
+        fetchingMessagesConvoIds.add(convoId);
         set({ messageLoading: true });
 
         try {
@@ -345,8 +348,10 @@ export const useChatStore = create<ChatState>()(
 
           set((state) => {
             const prev = state.messages[convoId]?.items ?? [];
+            const prevIds = new Set(prev.map((m) => m._id));
+            const uniqueProcessed = processed.filter((m) => !prevIds.has(m._id));
             const merged =
-              prev.length > 0 ? [...processed, ...prev] : processed;
+              prev.length > 0 ? [...uniqueProcessed, ...prev] : processed;
 
             return {
               messages: {
@@ -362,7 +367,52 @@ export const useChatStore = create<ChatState>()(
         } catch (error) {
           console.error("Lỗi xảy ra khi fetchMessages:", error);
         } finally {
-          set({ messageLoading: false });
+          fetchingMessagesConvoIds.delete(convoId);
+          set({ messageLoading: fetchingMessagesConvoIds.size > 0 });
+        }
+      },
+      syncActiveMessages: async (conversationId) => {
+        const convoId = conversationId ?? get().activeConversationId;
+        const userId = useAuthStore.getState().user?._id;
+        if (!convoId || convoId.startsWith("draft-") || fetchingMessagesConvoIds.has(convoId)) {
+          return;
+        }
+        fetchingMessagesConvoIds.add(convoId);
+        try {
+          const { messages: latest, cursor } = await chatService.fetchMessages(convoId, "");
+          const processed = latest.map((m) => normalizeMessage(m, userId));
+          set((state) => {
+            const prevBucket = state.messages[convoId];
+            if (!prevBucket) {
+              return {
+                messages: {
+                  ...state.messages,
+                  [convoId]: {
+                    items: processed,
+                    hasMore: !!cursor,
+                    nextCursor: cursor ?? null,
+                  },
+                },
+              };
+            }
+            const latestById = new Map(processed.map((m) => [m._id, m]));
+            const updatedPrev = prevBucket.items.map((m) => latestById.get(m._id) ?? m);
+            const existingIds = new Set(updatedPrev.map((m) => m._id));
+            const newlyArrived = processed.filter((m) => !existingIds.has(m._id));
+            return {
+              messages: {
+                ...state.messages,
+                [convoId]: {
+                  ...prevBucket,
+                  items: [...updatedPrev, ...newlyArrived],
+                },
+              },
+            };
+          });
+        } catch (error) {
+          console.error("Lỗi đồng bộ tin nhắn sau kết nối lại:", error);
+        } finally {
+          fetchingMessagesConvoIds.delete(convoId);
         }
       },
       sendDirectMessage: async (recipientId, content, files, replyTo) => {
@@ -421,11 +471,31 @@ export const useChatStore = create<ChatState>()(
               };
             }
 
+            const alreadyInList = state.conversations.some(
+              (c) => c._id === convoId,
+            );
+            const nextConversations =
+              isDraft && draftConversation && !alreadyInList
+                ? [
+                    {
+                      ...draftConversation,
+                      _id: convoId,
+                      isplaceholder: false,
+                      seenBy: [],
+                      lastMessageAt: sent.createdAt,
+                      lastMessage: buildOwnLastMessage(sent),
+                      createdAt: sent.createdAt,
+                      updatedAt: sent.createdAt,
+                    },
+                    ...state.conversations,
+                  ]
+                : bumpOwnSent(state.conversations, convoId, sent);
+
             return {
               activeConversationId: convoId,
               draftConversation: isDraft ? null : state.draftConversation,
               messages: nextMessages,
-              conversations: bumpOwnSent(state.conversations, convoId, sent),
+              conversations: nextConversations,
             };
           });
 
@@ -826,8 +896,12 @@ export const useChatStore = create<ChatState>()(
         if (!exists && !hasFullConvo) {
           get().fetchConversations();
         }
+        const isPageVisible =
+          typeof document === "undefined" ||
+          document.visibilityState === "visible";
         const isViewingChat =
           typeof window !== "undefined" &&
+          isPageVisible &&
           (window.location.pathname.startsWith("/chat") ||
             (get().dockOpen && !get().dockMinimized));
         if (convoId === activeConversationId && !normalized.isOwn && isViewingChat) {
@@ -885,15 +959,21 @@ export const useChatStore = create<ChatState>()(
         return convo;
       },
       removeConversation: (conversationId) => {
-        set((state) => ({
-          conversations: state.conversations.filter(
-            (c) => c._id !== conversationId,
-          ),
-          activeConversationId:
-            state.activeConversationId === conversationId
-              ? null
-              : state.activeConversationId,
-        }));
+        set((state) => {
+          const { [conversationId]: _removedBucket, ...restMessages } =
+            state.messages;
+          void _removedBucket;
+          return {
+            conversations: state.conversations.filter(
+              (c) => c._id !== conversationId,
+            ),
+            messages: restMessages,
+            activeConversationId:
+              state.activeConversationId === conversationId
+                ? null
+                : state.activeConversationId,
+          };
+        });
       },
       removeGroupMember: async (conversationId, memberId) => {
         const userId = useAuthStore.getState().user?._id;

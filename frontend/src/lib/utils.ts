@@ -74,6 +74,20 @@ export const getEmojiSizeClass = (content?: string | null): string | null => {
 };
 
 // ponytail: mime/ext check mirrors multer.js; server remains source of truth
+export const MAX_MEDIA_FILE_SIZE = 20 * 1024 * 1024; // 20MB, matches backend multer.js
+
+export const isOversizedMediaFile = (file: File) =>
+  file.size > MAX_MEDIA_FILE_SIZE;
+
+export const extractApiErrorMessage = (error: unknown, fallback: string): string => {
+  if (error && typeof error === "object" && "response" in error) {
+    const msg = (error as { response?: { data?: { message?: unknown } } }).response
+      ?.data?.message;
+    if (typeof msg === "string" && msg.trim()) return msg;
+  }
+  return fallback;
+};
+
 export const normalizeMediaFile = (file: File) => {
   if (file.name && /\.[a-z0-9]+$/i.test(file.name)) return file;
   const ext =

@@ -10,7 +10,7 @@ const ProtectedRoute = () => {
   useEffect(() => {
     const init = async () => {
       if (!useAuthStore.getState().accessToken) {
-        await useAuthStore.getState().refresh();
+        await useAuthStore.getState().refresh({ silent: true });
       }
 
       if (useAuthStore.getState().accessToken) {
