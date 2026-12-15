@@ -7,6 +7,8 @@ import type {
   UpdatePostPayload,
 } from "@/types/post";
 
+export type FeedSort = "ranked" | "latest";
+
 export interface FetchPostsResponse {
   posts: Post[];
   nextCursor: string | null;
@@ -16,6 +18,7 @@ export interface GetPostsFilters {
   userId?: string;
   q?: string;
   tag?: string;
+  sort?: FeedSort;
 }
 
 export const postService = {
@@ -30,11 +33,13 @@ export const postService = {
       userId?: string;
       q?: string;
       tag?: string;
+      sort?: FeedSort;
     } = { limit };
     if (cursor) params.cursor = cursor;
     if (filters?.userId) params.userId = filters.userId;
     if (filters?.q) params.q = filters.q;
     if (filters?.tag) params.tag = filters.tag;
+    if (filters?.sort) params.sort = filters.sort;
     const res = await api.get("/posts", { params });
     return res.data;
   },

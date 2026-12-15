@@ -2,10 +2,12 @@ import { useEffect, useMemo, useRef } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import {
   AlertCircle,
+  Clock,
   Hash,
   Newspaper,
   RefreshCw,
   Search,
+  Sparkles,
   UserPlus,
   Users,
   X,
@@ -14,7 +16,9 @@ import { useChatStore } from "@/stores/useChatStore";
 import { useFriendStore } from "@/stores/useFriendStore";
 import { usePostStore } from "@/stores/usePostStore";
 import { useSocketStore } from "@/stores/useSocketStore";
+import type { FeedSort } from "@/services/postService";
 import type { FriendUser } from "@/types/friend";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -23,6 +27,11 @@ import { CreatePostBox } from "@/components/post/CreatePostBox";
 import { PostCard } from "@/components/post/PostCard";
 import UserAvatar from "@/components/profile/UserAvatar";
 import StatusBadge from "@/components/chat/StatusBadge";
+
+const FEED_TABS: { key: FeedSort; label: string; icon: typeof Sparkles }[] = [
+  { key: "ranked", label: "Dành cho bạn", icon: Sparkles },
+  { key: "latest", label: "Mới nhất", icon: Clock },
+];
 
 const PostCardSkeleton = () => (
   <Card className="p-4 sm:p-5">
@@ -46,6 +55,8 @@ const HomePage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTag = searchParams.get("tag")?.trim() || "";
   const activeQuery = searchParams.get("q")?.trim() || "";
+  const activeSort: FeedSort =
+    searchParams.get("sort") === "latest" ? "latest" : "ranked";
 
   const posts = usePostStore((s) => s.posts);
   const hasMore = usePostStore((s) => s.hasMore);
@@ -70,12 +81,14 @@ const HomePage = () => {
 
   useEffect(() => {
     void fetchPosts(false, {
+      sort: activeSort,
       ...(activeTag ? { tag: activeTag } : {}),
       ...(activeQuery ? { q: activeQuery } : {}),
     });
     if (friends.length === 0) fetchFriends();
     if (suggestions.length === 0) fetchSuggestions();
   }, [
+    activeSort,
     activeTag,
     activeQuery,
     fetchPosts,
@@ -153,6 +166,17 @@ const HomePage = () => {
     }
   };
 
+  const handleSortChange = (nextSort: FeedSort) => {
+    if (nextSort === activeSort) return;
+    const next = new URLSearchParams(searchParams);
+    if (nextSort === "latest") {
+      next.set("sort", "latest");
+    } else {
+      next.delete("sort");
+    }
+    setSearchParams(next);
+  };
+
   return (
     <div className="mx-auto flex w-full max-w-[1280px] gap-8 px-4 py-6 sm:px-6 lg:px-8">
       {/* Main Feed Column */}
@@ -163,7 +187,9 @@ const HomePage = () => {
               Bảng tin
             </h1>
             <p className="mt-0.5 text-sm text-muted-foreground">
-              Cập nhật mới nhất từ cộng đồng UITSocial
+              {activeSort === "ranked"
+                ? "Ưu tiên bài viết nổi bật và từ bạn bè"
+                : "Cập nhật mới nhất từ cộng đồng UITSocial"}
             </p>
           </div>
 
@@ -174,6 +200,7 @@ const HomePage = () => {
             disabled={loading}
             onClick={() =>
               void fetchPosts(true, {
+                sort: activeSort,
                 ...(activeTag ? { tag: activeTag } : {}),
                 ...(activeQuery ? { q: activeQuery } : {}),
               })
@@ -187,6 +214,34 @@ const HomePage = () => {
             />
             <span className="hidden sm:inline">Làm mới</span>
           </Button>
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="Chế độ xem bảng tin"
+          className="flex flex-wrap items-center gap-1.5 border-b border-border pb-3"
+        >
+          {FEED_TABS.map(({ key, label, icon: Icon }) => {
+            const isActive = activeSort === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => handleSortChange(key)}
+                className={cn(
+                  "inline-flex cursor-pointer items-center gap-2 rounded-full px-4 py-2 text-sm font-medium transition-smooth outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  isActive
+                    ? "bg-primary text-primary-foreground shadow-2xs"
+                    : "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground",
+                )}
+              >
+                <Icon className="size-4" aria-hidden="true" />
+                <span>{label}</span>
+              </button>
+            );
+          })}
         </div>
 
         {activeTag || activeQuery ? (
@@ -208,7 +263,9 @@ const HomePage = () => {
               type="button"
               variant="ghost"
               size="xs"
-              onClick={() => setSearchParams({})}
+              onClick={() =>
+                setSearchParams(activeSort === "latest" ? { sort: "latest" } : {})
+              }
               className="text-muted-foreground hover:text-foreground"
             >
               <X className="size-3.5" aria-hidden="true" />

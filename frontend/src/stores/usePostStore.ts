@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { toast } from "sonner";
-import { postService } from "@/services/postService";
+import { postService, type FeedSort } from "@/services/postService";
 import { useAuthStore } from "./useAuthStore";
 import type {
   CommentReactionType,
@@ -30,6 +30,7 @@ export interface UserPostsBucket {
 interface FeedFilters {
   q?: string;
   tag?: string;
+  sort?: FeedSort;
 }
 
 interface PostState {
@@ -101,6 +102,7 @@ const reactBaseline: Record<
   }
 > = {};
 let focusCounter = 0;
+let feedFetchSeq = 0;
 
 // ponytail: client-only localStorage for non-owner viewer hides; move to backend hiddenFor if multi-device sync is needed
 const HIDDEN_COMMENTS_PREFIX = "uitsocial-hidden-comments";
@@ -315,13 +317,17 @@ export const usePostStore = create<PostState>((set, get) => ({
     const resolvedFilters = filters ?? get().activeFilters;
     const filtersChanged =
       (resolvedFilters.q ?? "") !== (get().activeFilters.q ?? "") ||
-      (resolvedFilters.tag ?? "") !== (get().activeFilters.tag ?? "");
+      (resolvedFilters.tag ?? "") !== (get().activeFilters.tag ?? "") ||
+      (resolvedFilters.sort ?? "latest") !==
+        (get().activeFilters.sort ?? "latest");
 
     if (get().loading && !filtersChanged) return;
     if (!refresh && !filtersChanged && get().posts.length > 0) return;
 
+    const seq = ++feedFetchSeq;
     set({
       loading: true,
+      loadingMore: false,
       error: null,
       activeFilters: resolvedFilters,
       ...(filtersChanged ? { posts: [], nextCursor: null, hasMore: true } : {}),
@@ -332,6 +338,7 @@ export const usePostStore = create<PostState>((set, get) => ({
         15,
         resolvedFilters,
       );
+      if (seq !== feedFetchSeq) return;
       set((state) => {
         const mapped = posts.map(withPopulatedAuthor);
         const focusId = state.focusTarget?.postId;
@@ -352,10 +359,13 @@ export const usePostStore = create<PostState>((set, get) => ({
         };
       });
     } catch (error) {
+      if (seq !== feedFetchSeq) return;
       console.error("Fetch posts error:", error);
       set({ error: "Không thể tải bảng tin. Vui lòng thử lại." });
     } finally {
-      set({ loading: false });
+      if (seq === feedFetchSeq) {
+        set({ loading: false });
+      }
     }
   },
 
@@ -363,6 +373,7 @@ export const usePostStore = create<PostState>((set, get) => ({
     const { nextCursor, hasMore, loading, loadingMore, activeFilters } = get();
     if (!hasMore || !nextCursor || loading || loadingMore) return;
 
+    const seq = feedFetchSeq;
     set({ loadingMore: true });
     try {
       const { posts, nextCursor: next } = await postService.getPosts(
@@ -370,6 +381,7 @@ export const usePostStore = create<PostState>((set, get) => ({
         15,
         activeFilters,
       );
+      if (seq !== feedFetchSeq) return;
       set((state) => {
         const existingIds = new Set(state.posts.map((p) => p._id));
         const uniqueNew = posts
@@ -383,10 +395,13 @@ export const usePostStore = create<PostState>((set, get) => ({
         };
       });
     } catch (error) {
+      if (seq !== feedFetchSeq) return;
       console.error("Fetch more posts error:", error);
       toast.error("Không thể tải thêm bài viết.");
     } finally {
-      set({ loadingMore: false });
+      if (seq === feedFetchSeq) {
+        set({ loadingMore: false });
+      }
     }
   },
 
@@ -1030,6 +1045,7 @@ export const usePostStore = create<PostState>((set, get) => ({
   },
 
   reset: () => {
+    feedFetchSeq += 1;
     for (const key of Object.keys(likeSeq)) delete likeSeq[key];
     for (const key of Object.keys(likeBaseline)) delete likeBaseline[key];
     for (const key of Object.keys(reactSeq)) delete reactSeq[key];
