@@ -78,6 +78,7 @@ interface PostState {
     content: string,
   ) => Promise<void>;
   toggleHideComment: (postId: string, commentId: string) => Promise<void>;
+  togglePinComment: (postId: string, commentId: string) => Promise<void>;
   hideCommentForMe: (commentId: string) => void;
   unhideCommentForMe: (commentId: string) => void;
   reactComment: (
@@ -843,6 +844,7 @@ export const usePostStore = create<PostState>((set, get) => ({
     if (!current || current.pending) return;
 
     const prevHidden = Boolean(current.isHidden);
+    const prevPinned = Boolean(current.isPinned);
     const nextHidden = !prevHidden;
 
     // Optimistic update
@@ -850,7 +852,9 @@ export const usePostStore = create<PostState>((set, get) => ({
       commentsByPost: {
         ...state.commentsByPost,
         [postId]: (state.commentsByPost[postId] ?? []).map((c) =>
-          c._id === commentId ? { ...c, isHidden: nextHidden } : c,
+          c._id === commentId
+            ? { ...c, isHidden: nextHidden, ...(nextHidden ? { isPinned: false } : {}) }
+            : c,
         ),
       },
     }));
@@ -865,7 +869,9 @@ export const usePostStore = create<PostState>((set, get) => ({
         commentsByPost: {
           ...state.commentsByPost,
           [postId]: (state.commentsByPost[postId] ?? []).map((c) =>
-            c._id === commentId ? { ...c, isHidden: res.isHidden } : c,
+            c._id === commentId
+              ? { ...c, isHidden: res.isHidden, ...(res.isHidden ? { isPinned: false } : {}) }
+              : c,
           ),
         },
       }));
@@ -877,11 +883,64 @@ export const usePostStore = create<PostState>((set, get) => ({
         commentsByPost: {
           ...state.commentsByPost,
           [postId]: (state.commentsByPost[postId] ?? []).map((c) =>
-            c._id === commentId ? { ...c, isHidden: prevHidden } : c,
+            c._id === commentId
+              ? { ...c, isHidden: prevHidden, isPinned: prevPinned }
+              : c,
           ),
         },
       }));
       toast.error("Không thể thay đổi trạng thái ẩn bình luận.");
+    }
+  },
+
+  togglePinComment: async (postId, commentId) => {
+    const list = get().commentsByPost[postId] ?? [];
+    const current = list.find((c) => c._id === commentId);
+    if (!current || current.pending || current.parentId || current.isHidden) return;
+
+    const prevPinnedId = list.find((c) => c.isPinned)?._id ?? null;
+    const nextPinned = !current.isPinned;
+
+    // Optimistic update (1 pinned root comment per post)
+    set((state) => ({
+      commentsByPost: {
+        ...state.commentsByPost,
+        [postId]: (state.commentsByPost[postId] ?? []).map((c) => ({
+          ...c,
+          isPinned: nextPinned ? c._id === commentId : false,
+        })),
+      },
+    }));
+
+    try {
+      const res = await postService.togglePinComment(
+        postId,
+        commentId,
+        nextPinned,
+      );
+      set((state) => ({
+        commentsByPost: {
+          ...state.commentsByPost,
+          [postId]: (state.commentsByPost[postId] ?? []).map((c) => ({
+            ...c,
+            isPinned: res.isPinned ? c._id === res.commentId : false,
+          })),
+        },
+      }));
+      toast.success(
+        res.isPinned ? "Đã ghim bình luận" : "Đã bỏ ghim bình luận",
+      );
+    } catch {
+      set((state) => ({
+        commentsByPost: {
+          ...state.commentsByPost,
+          [postId]: (state.commentsByPost[postId] ?? []).map((c) => ({
+            ...c,
+            isPinned: prevPinnedId !== null && c._id === prevPinnedId,
+          })),
+        },
+      }));
+      toast.error("Không thể thay đổi trạng thái ghim bình luận.");
     }
   },
 

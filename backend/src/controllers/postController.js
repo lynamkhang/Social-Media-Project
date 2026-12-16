@@ -652,6 +652,7 @@ export const formatComment = (
     myReaction,
     // Soft-moderation: only expose hidden status to the post owner, never to the comment author
     isHidden: isPostOwner ? Boolean(doc.isHidden) : false,
+    isPinned: Boolean(doc.isPinned),
     editedAt: doc.editedAt ?? null,
     createdAt: doc.createdAt,
   };
@@ -756,16 +757,29 @@ export const getComments = async (req, res) => {
     ? {}
     : { $or: [{ isHidden: { $ne: true } }, { userId }] };
 
-  const rootClauses = [{ postId, parentId: null }];
+  const rootClauses = [{ postId, parentId: null, isPinned: { $ne: true } }];
   if (!isPostOwner) rootClauses.push(visibilityClause);
   if (cursorFilter) rootClauses.push(cursorFilter);
 
-  const rawRoots = await Comment.find({ $and: rootClauses })
-    .sort({ createdAt: -1, _id: -1 })
-    .limit(parsedLimit + 1)
-    .populate("userId", "username fullName avatarUrl")
-    .populate("replyToUserId", "username fullName")
-    .lean();
+  const [pinnedRoot, rawRoots] = await Promise.all([
+    !cursor
+      ? Comment.findOne({
+          postId,
+          parentId: null,
+          isPinned: true,
+          ...visibilityClause,
+        })
+          .populate("userId", "username fullName avatarUrl")
+          .populate("replyToUserId", "username fullName")
+          .lean()
+      : Promise.resolve(null),
+    Comment.find({ $and: rootClauses })
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(parsedLimit + 1)
+      .populate("userId", "username fullName avatarUrl")
+      .populate("replyToUserId", "username fullName")
+      .lean(),
+  ]);
 
   let nextCursor = null;
   if (rawRoots.length > parsedLimit) {
@@ -774,7 +788,8 @@ export const getComments = async (req, res) => {
   }
   rawRoots.reverse();
 
-  const rootIds = rawRoots.map((r) => r._id);
+  const orderedRoots = pinnedRoot ? [pinnedRoot, ...rawRoots] : rawRoots;
+  const rootIds = orderedRoots.map((r) => r._id);
   const rawReplies =
     rootIds.length > 0
       ? await Comment.find({
@@ -788,7 +803,7 @@ export const getComments = async (req, res) => {
           .lean()
       : [];
 
-  const visibleComments = [...rawRoots, ...rawReplies];
+  const visibleComments = [...orderedRoots, ...rawReplies];
 
   return res.status(200).json({
     comments: visibleComments.map((c) =>
@@ -1089,10 +1104,76 @@ export const toggleHideComment = async (req, res) => {
   const nextHidden = typeof desired === "boolean" ? desired : !target.isHidden;
   await Comment.updateOne(
     { _id: commentId, postId },
-    { $set: { isHidden: nextHidden } },
+    {
+      $set: nextHidden
+        ? { isHidden: true, isPinned: false, pinnedAt: null }
+        : { isHidden: false },
+    },
   );
 
   return res.status(200).json({ commentId, isHidden: nextHidden });
+};
+
+export const togglePinComment = async (req, res) => {
+  const { postId, commentId } = req.params;
+  const userId = req.user._id;
+  const desired = req.body?.pinned;
+
+  if (!isValidObjectIdString(postId) || !isValidObjectIdString(commentId)) {
+    return res.status(400).json({ message: "ID không hợp lệ" });
+  }
+  if (desired !== undefined && typeof desired !== "boolean") {
+    return res.status(400).json({ message: "Trạng thái ghim không hợp lệ" });
+  }
+
+  const post = await Post.findOne({ _id: postId, isArchived: false })
+    .select("userId")
+    .lean();
+  if (!post) {
+    return res.status(404).json({ message: "Không tìm thấy bài đăng" });
+  }
+  if (post.userId.toString() !== userId.toString()) {
+    return res
+      .status(403)
+      .json({ message: "Chỉ chủ bài viết mới có quyền ghim bình luận" });
+  }
+
+  const target = await Comment.findOne({ _id: commentId, postId })
+    .select("parentId isHidden isPinned")
+    .lean();
+  if (!target) {
+    return res.status(404).json({ message: "Không tìm thấy bình luận" });
+  }
+  if (target.parentId) {
+    return res
+      .status(400)
+      .json({ message: "Chỉ có thể ghim bình luận gốc" });
+  }
+
+  const nextPinned = typeof desired === "boolean" ? desired : !target.isPinned;
+  if (nextPinned && target.isHidden) {
+    return res
+      .status(400)
+      .json({ message: "Không thể ghim bình luận đang bị ẩn" });
+  }
+
+  if (nextPinned) {
+    await Comment.updateMany(
+      { postId, isPinned: true, _id: { $ne: commentId } },
+      { $set: { isPinned: false, pinnedAt: null } },
+    );
+    await Comment.updateOne(
+      { _id: commentId, postId },
+      { $set: { isPinned: true, pinnedAt: new Date() } },
+    );
+  } else {
+    await Comment.updateOne(
+      { _id: commentId, postId },
+      { $set: { isPinned: false, pinnedAt: null } },
+    );
+  }
+
+  return res.status(200).json({ commentId, isPinned: nextPinned });
 };
 
 export const deleteComment = async (req, res) => {

@@ -153,6 +153,17 @@ export const postService = {
     return res.data;
   },
 
+  async togglePinComment(
+    postId: string,
+    commentId: string,
+    pinned: boolean,
+  ): Promise<{ commentId: string; isPinned: boolean }> {
+    const res = await api.patch(`/posts/${postId}/comments/${commentId}/pin`, {
+      pinned,
+    });
+    return res.data;
+  },
+
   async reactComment(
     postId: string,
     commentId: string,

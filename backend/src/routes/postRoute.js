@@ -11,6 +11,7 @@ import {
   createComment,
   updateComment,
   toggleHideComment,
+  togglePinComment,
   reactComment,
   deleteComment,
 } from "../controllers/postController.js";
@@ -63,6 +64,12 @@ router.patch(
   "/:postId/comments/:commentId/hide",
   postMutationRateLimit,
   toggleHideComment,
+);
+
+router.patch(
+  "/:postId/comments/:commentId/pin",
+  postMutationRateLimit,
+  togglePinComment,
 );
 
 router.delete("/:postId/comments/:commentId", postMutationRateLimit, deleteComment);

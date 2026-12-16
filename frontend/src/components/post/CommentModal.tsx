@@ -20,6 +20,8 @@ import {
   MapPin,
   MessageCircle,
   MoreHorizontal,
+  Pin,
+  PinOff,
   Reply,
   Send,
   Share2,
@@ -101,6 +103,7 @@ interface CommentItemProps {
   highlighted?: boolean;
   onEdit: (commentId: string, content: string) => void;
   onDelete: (commentId: string) => void;
+  onPin: (commentId: string) => void;
   onHide: (commentId: string) => void;
   onUnhide: (commentId: string) => void;
   onReport: () => void;
@@ -121,6 +124,7 @@ const CommentItem = memo(function CommentItem({
   highlighted = false,
   onEdit,
   onDelete,
+  onPin,
   onHide,
   onUnhide,
   onReport,
@@ -135,10 +139,11 @@ const CommentItem = memo(function CommentItem({
   const hoverTimerRef = useRef<number | null>(null);
   const emojiSizeClass = getEmojiSizeClass(comment.content);
 
+  const canPin = !comment.pending && isPostOwner && !isReply && !comment.isHidden;
   const canDelete = !comment.pending && (isCommentAuthor || isPostOwner);
   const canHide = !comment.pending && !isCommentAuthor;
   const canReport = !comment.pending && !isCommentAuthor;
-  const showMenu = canDelete || canHide || canReport;
+  const showMenu = canPin || canDelete || canHide || canReport;
 
   const clearHoverTimer = useCallback(() => {
     if (hoverTimerRef.current !== null) {
@@ -234,6 +239,12 @@ const CommentItem = memo(function CommentItem({
                   Tác giả
                 </span>
               ) : null}
+              {comment.isPinned ? (
+                <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-amber-600 dark:text-amber-400">
+                  <Pin className="size-2.5" aria-hidden="true" />
+                  <span>Đã ghim</span>
+                </span>
+              ) : null}
             </div>
             <div className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
               <time dateTime={comment.createdAt}>
@@ -264,6 +275,20 @@ const CommentItem = memo(function CommentItem({
                     </button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="w-44">
+                    {canPin ? (
+                      <DropdownMenuItem onSelect={() => onPin(comment._id)}>
+                        {comment.isPinned ? (
+                          <PinOff aria-hidden="true" />
+                        ) : (
+                          <Pin aria-hidden="true" />
+                        )}
+                        <span>
+                          {comment.isPinned
+                            ? "Bỏ ghim bình luận"
+                            : "Ghim bình luận"}
+                        </span>
+                      </DropdownMenuItem>
+                    ) : null}
                     {canDelete ? (
                       <DropdownMenuItem
                         variant="destructive"
@@ -851,6 +876,7 @@ export function CommentModal({
   const addComment = usePostStore((s) => s.addComment);
   const editComment = usePostStore((s) => s.editComment);
   const toggleHideComment = usePostStore((s) => s.toggleHideComment);
+  const togglePinComment = usePostStore((s) => s.togglePinComment);
   const hideCommentForMe = usePostStore((s) => s.hideCommentForMe);
   const unhideCommentForMe = usePostStore((s) => s.unhideCommentForMe);
   const reactComment = usePostStore((s) => s.reactComment);
@@ -935,6 +961,13 @@ export function CommentModal({
     [deleteComment, post._id],
   );
 
+  const handlePinComment = useCallback(
+    (commentId: string) => {
+      void togglePinComment(post._id, commentId);
+    },
+    [togglePinComment, post._id],
+  );
+
   const handleHideComment = useCallback(
     (commentId: string) => {
       if (isOwner) {
@@ -988,6 +1021,7 @@ export function CommentModal({
         roots.push(c);
       }
     }
+    roots.sort((a, b) => Number(Boolean(b.isPinned)) - Number(Boolean(a.isPinned)));
     return { rootComments: roots, repliesByParent: byParent };
   }, [comments]);
 
@@ -1186,6 +1220,7 @@ export function CommentModal({
                         highlighted={activeHighlightId === comment._id}
                         onEdit={handleEditComment}
                         onDelete={handleDeleteComment}
+                        onPin={handlePinComment}
                         onHide={handleHideComment}
                         onUnhide={handleUnhideComment}
                         onReport={handleReportComment}
@@ -1216,6 +1251,7 @@ export function CommentModal({
                                   highlighted={activeHighlightId === reply._id}
                                   onEdit={handleEditComment}
                                   onDelete={handleDeleteComment}
+                                  onPin={handlePinComment}
                                   onHide={handleHideComment}
                                   onUnhide={handleUnhideComment}
                                   onReport={handleReportComment}

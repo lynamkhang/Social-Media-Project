@@ -60,6 +60,7 @@ export interface PostComment {
   reactions?: Partial<Record<ReactionType, number>>;
   myReaction?: ReactionType | null;
   isHidden?: boolean;
+  isPinned?: boolean;
   editedAt?: string | null;
   createdAt: string;
   pending?: boolean;
