@@ -9,6 +9,7 @@ import type {
   MessageMediaItem,
   MessageReaction,
   MessageReply,
+  PinnedMessage,
   SeenUser,
 } from "@/types/chat";
 import type { ChatState } from "@/types/store";
@@ -662,11 +663,20 @@ export const useChatStore = create<ChatState>()(
             : state.messages;
           return {
             messages: nextMessages,
-            conversations: state.conversations.map((c) =>
-              c._id === conversationId && c.lastMessage?._id === messageId
-                ? { ...c, lastMessage: { ...c.lastMessage, content } }
-                : c,
-            ),
+            conversations: state.conversations.map((c) => {
+              if (c._id !== conversationId) return c;
+              const patch: Partial<Conversation> = {};
+              if (c.lastMessage?._id === messageId) {
+                patch.lastMessage = { ...c.lastMessage, content };
+              }
+              if (c.pinnedMessage?.messageId === messageId) {
+                patch.pinnedMessage = {
+                  ...c.pinnedMessage,
+                  content: content.slice(0, 200),
+                };
+              }
+              return Object.keys(patch).length > 0 ? { ...c, ...patch } : c;
+            }),
           };
         });
       },
@@ -708,19 +718,29 @@ export const useChatStore = create<ChatState>()(
             messages: nextMessages,
             replyingTo:
               state.replyingTo?._id === messageId ? null : state.replyingTo,
-            conversations: state.conversations.map((c) =>
-              c._id === conversationId && c.lastMessage?._id === messageId
-                ? {
-                    ...c,
-                    lastMessage: {
-                      ...c.lastMessage,
-                      content: "Tin nhắn đã được thu hồi",
-                    },
-                  }
-                : c,
-            ),
+            conversations: state.conversations.map((c) => {
+              if (c._id !== conversationId) return c;
+              const patch: Partial<Conversation> = {};
+              if (c.lastMessage?._id === messageId) {
+                patch.lastMessage = {
+                  ...c.lastMessage,
+                  content: "Tin nhắn đã được thu hồi",
+                };
+              }
+              if (c.pinnedMessage?.messageId === messageId) {
+                patch.pinnedMessage = null;
+              }
+              return Object.keys(patch).length > 0 ? { ...c, ...patch } : c;
+            }),
           };
         });
+      },
+      applyMessagePinned: ({ conversationId, pinnedMessage }) => {
+        set((state) => ({
+          conversations: state.conversations.map((c) =>
+            c._id === conversationId ? { ...c, pinnedMessage } : c,
+          ),
+        }));
       },
       applyMessageDeletedForMe: ({
         conversationId,
@@ -839,6 +859,62 @@ export const useChatStore = create<ChatState>()(
             conversations: prevConversations,
           }));
           toast.error("Không thể thu hồi tin nhắn. Vui lòng thử lại.");
+        }
+      },
+      togglePinMessage: async (conversationId, messageId, pinned) => {
+        if (messageId.startsWith("temp-")) return;
+        const convo = get().conversations.find((c) => c._id === conversationId);
+        if (!convo) return;
+
+        const prevPinned: PinnedMessage | null = convo.pinnedMessage ?? null;
+        const currentlyPinned = prevPinned?.messageId === messageId;
+        const nextPinned =
+          typeof pinned === "boolean" ? pinned : !currentlyPinned;
+        const msg = get().messages[conversationId]?.items.find(
+          (m) => m._id === messageId,
+        );
+        const currentUser = useAuthStore.getState().user;
+
+        let optimistic: PinnedMessage | null = prevPinned;
+        if (nextPinned && msg) {
+          const senderName = msg.isOwn
+            ? (currentUser?.fullName ?? "Bạn")
+            : (convo.participants.find((p) => p._id === msg.senderId)
+                ?.fullName ?? "Thành viên");
+          const preview =
+            msg.content ||
+            (msg.messageType === "video"
+              ? "[Video]"
+              : msg.messageType === "image"
+                ? "[Hình ảnh]"
+                : "");
+          optimistic = {
+            messageId: msg._id,
+            senderId: msg.senderId,
+            senderName,
+            content: preview.slice(0, 200),
+            messageType: msg.messageType ?? "text",
+            pinnedBy: currentUser?._id ?? "",
+            pinnedAt: new Date().toISOString(),
+          };
+        } else if (!nextPinned && currentlyPinned) {
+          optimistic = null;
+        }
+
+        get().applyMessagePinned({ conversationId, pinnedMessage: optimistic });
+
+        try {
+          const res = await chatService.togglePinMessage(messageId, nextPinned);
+          get().applyMessagePinned(res);
+          toast.success(
+            res.pinnedMessage ? "Đã ghim tin nhắn" : "Đã bỏ ghim tin nhắn",
+          );
+        } catch {
+          get().applyMessagePinned({
+            conversationId,
+            pinnedMessage: prevPinned,
+          });
+          toast.error("Không thể thay đổi trạng thái ghim tin nhắn.");
         }
       },
       addMessage: ({ message, conversation, unreadCounts }) => {

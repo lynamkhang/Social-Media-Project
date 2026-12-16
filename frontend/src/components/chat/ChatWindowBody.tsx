@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
+import { Pin, X } from "lucide-react";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useChatStore } from "@/stores/useChatStore";
 import MessageItem from "./MessageItem";
@@ -46,6 +47,7 @@ const ChatWindowBody = () => {
   );
   const messageLoading = useChatStore((s) => s.messageLoading);
   const fetchMessages = useChatStore((s) => s.fetchMessages);
+  const togglePinMessage = useChatStore((s) => s.togglePinMessage);
   const scrollRef = useRef<HTMLDivElement>(null);
   const topSentinelRef = useRef<HTMLDivElement>(null);
 
@@ -86,11 +88,58 @@ const ChatWindowBody = () => {
     );
   }
 
+  const pinned = selectedConvo?.pinnedMessage ?? null;
+
+  const jumpToPinned = () => {
+    if (!pinned?.messageId) return;
+    document
+      .getElementById(`msg-${pinned.messageId}`)
+      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-chat-canvas px-3 py-3 sm:px-5 sm:py-4">
+    <div className="flex h-full flex-col overflow-hidden bg-chat-canvas">
+      {pinned && selectedConvo ? (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card/90 px-3 py-2 backdrop-blur-xs sm:px-5">
+          <button
+            type="button"
+            onClick={jumpToPinned}
+            className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none"
+          >
+            <Pin
+              className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400"
+              aria-hidden="true"
+            />
+            <div className="min-w-0">
+              <p className="truncate text-[11px] font-semibold text-foreground">
+                Tin nhắn đã ghim · {pinned.senderName || "Thành viên"}
+              </p>
+              <p className="truncate text-xs text-muted-foreground">
+                {pinned.content ||
+                  (pinned.messageType === "video"
+                    ? "[Video]"
+                    : pinned.messageType === "image"
+                      ? "[Hình ảnh]"
+                      : "Tin nhắn")}
+              </p>
+            </div>
+          </button>
+          <button
+            type="button"
+            aria-label="Bỏ ghim tin nhắn"
+            onClick={() =>
+              void togglePinMessage(selectedConvo._id, pinned.messageId, false)
+            }
+            className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <X className="size-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
+
       <div
         ref={scrollRef}
-        className="flex flex-1 flex-col-reverse gap-1 overflow-y-auto overflow-x-hidden beautiful-scrollbar"
+        className="flex flex-1 flex-col-reverse gap-1 overflow-y-auto overflow-x-hidden px-3 py-3 sm:px-5 sm:py-4 beautiful-scrollbar"
       >
         {reversedMessages.map((message, revIndex) => {
           const origIndex = messages.length - 1 - revIndex;
@@ -116,6 +165,7 @@ const ChatWindowBody = () => {
                   (p) => p._id === message.senderId,
                 )}
                 showSenderName={selectedConvo?.type === "group"}
+                isPinned={pinned?.messageId === message._id}
                 isLastMessage={message._id === selectedConvo?.lastMessage?._id}
                 lastMessageStatus={lastMessageStatus}
               />

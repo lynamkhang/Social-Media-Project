@@ -457,7 +457,7 @@ export const editMessage = async (req, res) => {
     _id: target.conversationId,
     "participants.userId": userId,
   })
-    .select("participants.userId lastMessage")
+    .select("participants.userId lastMessage pinnedMessage")
     .lean();
   if (!conversation) {
     return res
@@ -482,11 +482,15 @@ export const editMessage = async (req, res) => {
         .json({ message: "Không thể chỉnh sửa tin nhắn đã thu hồi" });
     }
 
+    const convoSet = {};
     if (conversation.lastMessage?._id?.toString() === messageId) {
-      await Conversation.updateOne(
-        { _id: conversation._id, "lastMessage._id": target._id },
-        { $set: { "lastMessage.content": trimmed } },
-      );
+      convoSet["lastMessage.content"] = trimmed;
+    }
+    if (conversation.pinnedMessage?.messageId?.toString() === messageId) {
+      convoSet["pinnedMessage.content"] = trimmed.slice(0, 200);
+    }
+    if (Object.keys(convoSet).length > 0) {
+      await Conversation.updateOne({ _id: conversation._id }, { $set: convoSet });
     }
   }
 
@@ -537,7 +541,7 @@ export const recallMessage = async (req, res) => {
     _id: target.conversationId,
     "participants.userId": userId,
   })
-    .select("participants.userId lastMessage")
+    .select("participants.userId lastMessage pinnedMessage")
     .lean();
   if (!conversation) {
     return res
@@ -616,12 +620,16 @@ export const recallMessage = async (req, res) => {
         { $set: { "replyTo.content": "Tin nhắn đã được thu hồi" } },
       ),
     ];
+    const convoSet = {};
     if (conversation.lastMessage?._id?.toString() === messageId) {
+      convoSet["lastMessage.content"] = "Tin nhắn đã được thu hồi";
+    }
+    if (conversation.pinnedMessage?.messageId?.toString() === messageId) {
+      convoSet.pinnedMessage = null;
+    }
+    if (Object.keys(convoSet).length > 0) {
       updates.push(
-        Conversation.updateOne(
-          { _id: conversation._id, "lastMessage._id": target._id },
-          { $set: { "lastMessage.content": "Tin nhắn đã được thu hồi" } },
-        ),
+        Conversation.updateOne({ _id: conversation._id }, { $set: convoSet }),
       );
     }
     await Promise.all(updates);
@@ -638,6 +646,96 @@ export const recallMessage = async (req, res) => {
   );
   if (participantIds.length > 0) {
     io.to(participantIds).emit("message-recalled", payload);
+  }
+
+  return res.status(200).json({ success: true, data: payload });
+};
+
+export const togglePinMessage = async (req, res) => {
+  const { messageId } = req.params;
+  const userId = req.user._id;
+  const desired = req.body?.pinned;
+
+  if (!isValidObjectIdString(messageId)) {
+    return res.status(400).json({ message: "ID tin nhắn không hợp lệ" });
+  }
+  if (desired !== undefined && typeof desired !== "boolean") {
+    return res.status(400).json({ message: "Trạng thái ghim không hợp lệ" });
+  }
+
+  const target = await Message.findOne({
+    _id: messageId,
+    deletedFor: { $ne: userId },
+  })
+    .select("conversationId senderId content messageType recalledAt")
+    .populate("senderId", "fullName")
+    .lean();
+  if (!target) {
+    return res.status(404).json({ message: "Không tìm thấy tin nhắn" });
+  }
+  if (target.messageType === "system") {
+    return res
+      .status(400)
+      .json({ message: "Không thể ghim tin nhắn hệ thống" });
+  }
+  if (target.recalledAt) {
+    return res
+      .status(400)
+      .json({ message: "Không thể ghim tin nhắn đã thu hồi" });
+  }
+
+  const conversation = await Conversation.findOne({
+    _id: target.conversationId,
+    "participants.userId": userId,
+  })
+    .select("participants.userId pinnedMessage")
+    .lean();
+  if (!conversation) {
+    return res
+      .status(403)
+      .json({ message: "Bạn không thuộc cuộc trò chuyện này" });
+  }
+
+  const currentlyPinned =
+    conversation.pinnedMessage?.messageId?.toString() === messageId;
+  const nextPinned = typeof desired === "boolean" ? desired : !currentlyPinned;
+
+  let nextPinnedMessage = conversation.pinnedMessage ?? null;
+  if (nextPinned) {
+    const preview =
+      target.content ||
+      (target.messageType === "video"
+        ? "[Video]"
+        : target.messageType === "image"
+          ? "[Hình ảnh]"
+          : "");
+    nextPinnedMessage = {
+      messageId: target._id,
+      senderId: target.senderId?._id ?? target.senderId,
+      senderName: target.senderId?.fullName || "Thành viên",
+      content: preview.slice(0, 200),
+      messageType: target.messageType || "text",
+      pinnedBy: userId,
+      pinnedAt: new Date(),
+    };
+  } else if (currentlyPinned) {
+    nextPinnedMessage = null;
+  }
+
+  await Conversation.updateOne(
+    { _id: conversation._id },
+    { $set: { pinnedMessage: nextPinnedMessage } },
+  );
+
+  const payload = {
+    conversationId: target.conversationId.toString(),
+    pinnedMessage: nextPinnedMessage,
+  };
+  const participantIds = (conversation.participants || []).map((p) =>
+    p.userId.toString(),
+  );
+  if (participantIds.length > 0) {
+    io.to(participantIds).emit("message-pinned", payload);
   }
 
   return res.status(200).json({ success: true, data: payload });

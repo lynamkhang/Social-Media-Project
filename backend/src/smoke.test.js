@@ -17,6 +17,7 @@ import {
   createComment,
   updateComment,
   toggleHideComment,
+  togglePinComment,
   reactComment,
   deleteComment,
 } from "./controllers/postController.js";
@@ -25,6 +26,7 @@ import {
   reactMessage,
   recallMessage,
   sendGroupMessage,
+  togglePinMessage,
 } from "./controllers/messageController.js";
 import { formatNotification } from "./utils/notificationHelper.js";
 import {
@@ -400,6 +402,22 @@ test("comment reply, reaction, and message reply reject invalid ids/types before
   const r12 = makeRes();
   await toggleHideComment({ params: { postId: validId, commentId: validId }, body: { hidden: "yes" }, user }, r12);
   assert.equal(r12.statusCode, 400);
+
+  const r13 = makeRes();
+  await togglePinComment({ params: { postId: validId, commentId: "bad" }, body: {}, user }, r13);
+  assert.equal(r13.statusCode, 400);
+
+  const r14 = makeRes();
+  await togglePinComment({ params: { postId: validId, commentId: validId }, body: { pinned: "yes" }, user }, r14);
+  assert.equal(r14.statusCode, 400);
+
+  const r15 = makeRes();
+  await togglePinMessage({ params: { messageId: "bad" }, body: {}, user }, r15);
+  assert.equal(r15.statusCode, 400);
+
+  const r16 = makeRes();
+  await togglePinMessage({ params: { messageId: validId }, body: { pinned: 1 }, user }, r16);
+  assert.equal(r16.statusCode, 400);
 });
 
 test("createRateLimit preserves active lockouts under key flood and getComments rejects bad cursor", async () => {

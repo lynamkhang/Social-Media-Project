@@ -5,6 +5,7 @@ import type {
   ConversationResponse,
   Message,
   MessageReaction,
+  PinnedMessage,
 } from "@/types/chat";
 
 interface FetchMessageProps {
@@ -134,6 +135,20 @@ export const chatService = {
     nextLastMessage?: Conversation["lastMessage"];
   }> {
     const res = await api.post(`/messages/${messageId}/recall`, { scope });
+    return res.data.data;
+  },
+
+  async togglePinMessage(
+    messageId: string,
+    pinned?: boolean,
+  ): Promise<{
+    conversationId: string;
+    pinnedMessage: PinnedMessage | null;
+  }> {
+    const res = await api.post(
+      `/messages/${messageId}/pin`,
+      pinned === undefined ? {} : { pinned },
+    );
     return res.data.data;
   },
 

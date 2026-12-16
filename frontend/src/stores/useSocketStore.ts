@@ -78,6 +78,12 @@ export const useSocketStore = create<SocketState>((set, get) => ({
       }
     });
 
+    socket.on("message-pinned", (payload) => {
+      if (payload?.conversationId) {
+        useChatStore.getState().applyMessagePinned(payload);
+      }
+    });
+
     socket.on("read-message", (payload) => {
       useChatStore.getState().updateConversationSeen(payload);
     });

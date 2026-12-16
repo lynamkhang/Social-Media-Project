@@ -2,6 +2,8 @@ import { memo, useEffect, useRef, useState } from "react";
 import {
   MoreHorizontal,
   Pencil,
+  Pin,
+  PinOff,
   Reply,
   SmilePlus,
   Trash2,
@@ -33,6 +35,7 @@ interface MessageItemProps {
   prevMessage?: Message;
   sender?: Participant;
   showSenderName?: boolean;
+  isPinned?: boolean;
   isLastMessage: boolean;
   lastMessageStatus: "delivered" | "seen";
 }
@@ -42,6 +45,7 @@ const MessageItem = ({
   prevMessage,
   sender,
   showSenderName,
+  isPinned = false,
   isLastMessage,
   lastMessageStatus,
 }: MessageItemProps) => {
@@ -409,6 +413,28 @@ const MessageItem = ({
                   align={message.isOwn ? "end" : "start"}
                   className="w-52"
                 >
+                  {!isRecalled ? (
+                    <DropdownMenuItem
+                      onSelect={() =>
+                        void useChatStore
+                          .getState()
+                          .togglePinMessage(
+                            message.conversationId,
+                            message._id,
+                            !isPinned,
+                          )
+                      }
+                    >
+                      {isPinned ? (
+                        <PinOff aria-hidden="true" />
+                      ) : (
+                        <Pin aria-hidden="true" />
+                      )}
+                      <span>
+                        {isPinned ? "Bỏ ghim tin nhắn" : "Ghim tin nhắn"}
+                      </span>
+                    </DropdownMenuItem>
+                  ) : null}
                   {message.isOwn && !isRecalled && hasText ? (
                     <DropdownMenuItem
                       onSelect={() => {
@@ -469,6 +495,13 @@ const MessageItem = ({
           {isGroupBreak ? (
             <span className="text-[11px] text-muted-foreground">
               {formatMessageTime(new Date(message.createdAt))}
+            </span>
+          ) : null}
+
+          {!isRecalled && isPinned ? (
+            <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+              <Pin className="size-3" aria-hidden="true" />
+              <span>Đã ghim</span>
             </span>
           ) : null}
 

@@ -59,6 +59,41 @@ const lastMessageSchema = new mongoose.Schema(
   }
 );
 
+// ponytail: single pinned message snapshot per conversation; switch to pinnedMessages[] if multiple pins are needed
+const pinnedMessageSchema = new mongoose.Schema(
+  {
+    messageId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Message",
+      required: true,
+    },
+    senderId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+    },
+    senderName: { type: String, trim: true, maxlength: 100, default: "" },
+    content: { type: String, trim: true, maxlength: 200, default: "" },
+    messageType: {
+      type: String,
+      enum: ["text", "image", "video", "system"],
+      default: "text",
+    },
+    pinnedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+    },
+    pinnedAt: {
+      type: Date,
+      default: Date.now,
+    },
+  },
+  {
+    _id: false,
+  },
+);
+
 const conversationSchema = new mongoose.Schema(
   {
     type: {
@@ -88,6 +123,10 @@ const conversationSchema = new mongoose.Schema(
     ],
     lastMessage: {
       type: lastMessageSchema,
+      default: null,
+    },
+    pinnedMessage: {
+      type: pinnedMessageSchema,
       default: null,
     },
     unreadCounts: {

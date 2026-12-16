@@ -6,6 +6,7 @@ import type {
   Message,
   MessageReaction,
   MessageReply,
+  PinnedMessage,
   SeenUser,
 } from "./chat";
 import type { User } from "./user";
@@ -93,10 +94,19 @@ export interface ChatState {
     messageId: string,
     scope: "me" | "everyone",
   ) => Promise<void>;
+  togglePinMessage: (
+    conversationId: string,
+    messageId: string,
+    pinned?: boolean,
+  ) => Promise<void>;
   updateMessageReactions: (payload: {
     conversationId: string;
     messageId: string;
     reactions: MessageReaction[];
+  }) => void;
+  applyMessagePinned: (payload: {
+    conversationId: string;
+    pinnedMessage: PinnedMessage | null;
   }) => void;
   applyMessageEdited: (payload: {
     conversationId: string;

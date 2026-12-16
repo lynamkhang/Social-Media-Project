@@ -5,6 +5,7 @@ import {
   reactMessage,
   editMessage,
   recallMessage,
+  togglePinMessage,
 } from "../controllers/messageController.js";
 import {
   checkDirectMessageFriendship,
@@ -35,5 +36,6 @@ router.post(
 router.post("/:messageId/react", messageRateLimit, reactMessage);
 router.patch("/:messageId", messageRateLimit, editMessage);
 router.post("/:messageId/recall", messageRateLimit, recallMessage);
+router.post("/:messageId/pin", messageRateLimit, togglePinMessage);
 
 export default router;

@@ -33,6 +33,16 @@ export interface LastMessage {
   } | null;
 }
 
+export interface PinnedMessage {
+  messageId: string;
+  senderId: string;
+  senderName: string;
+  content: string;
+  messageType?: "text" | "image" | "video" | "system";
+  pinnedBy: string;
+  pinnedAt: string;
+}
+
 export interface Conversation {
   _id: string;
   type: "direct" | "group";
@@ -42,6 +52,7 @@ export interface Conversation {
   lastMessageAt?: string;
   seenBy: SeenUser[];
   lastMessage: LastMessage | null;
+  pinnedMessage?: PinnedMessage | null;
   unreadCounts: Record<string, number>;
   createdAt: string;
   updatedAt: string;
