@@ -187,6 +187,40 @@ export const DAYS_OF_WEEK = [
   { day: 8, label: "Chủ nhật", shortLabel: "CN" },
 ] as const;
 
+export const SEMESTER_TERMS = ["HK1", "HK2", "HK3"] as const;
+export type SemesterTerm = (typeof SEMESTER_TERMS)[number];
+
+export const parseCanonicalSemester = (
+  sem?: string | null,
+): { term: SemesterTerm; year: number } => {
+  const m = sem ? /^(HK[123]) (\d{4})-(\d{4})$/.exec(sem) : null;
+  if (m && Number(m[3]) === Number(m[2]) + 1) {
+    return { term: m[1] as SemesterTerm, year: Number(m[2]) };
+  }
+  const now = new Date();
+  const y = now.getFullYear();
+  const mo = now.getMonth() + 1;
+  if (mo >= 9) return { term: "HK1", year: y };
+  if (mo === 1) return { term: "HK1", year: y - 1 };
+  if (mo >= 2 && mo <= 6) return { term: "HK2", year: y - 1 };
+  return { term: "HK3", year: y - 1 };
+};
+
+export const formatCanonicalSemester = (
+  term: SemesterTerm,
+  startYear: number,
+): string => `${term} ${startYear}-${startYear + 1}`;
+
+export const getSemesterYearOptions = (selectedYear: number): number[] => {
+  const currentYear = new Date().getFullYear();
+  return Array.from(
+    new Set([
+      ...Array.from({ length: 7 }, (_, i) => currentYear - 4 + i),
+      selectedYear,
+    ]),
+  ).sort((a, b) => b - a);
+};
+
 const DATE_STR_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MS_PER_DAY = 86_400_000;
 

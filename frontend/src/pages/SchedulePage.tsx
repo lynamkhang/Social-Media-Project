@@ -185,9 +185,9 @@ const SchedulePage = () => {
         }
         return res;
       } catch (err) {
-        setError(
-          extractApiErrorMessage(err, "Không thể tải thời khóa biểu."),
-        );
+        const msg = extractApiErrorMessage(err, "Không thể tải thời khóa biểu.");
+        setError(msg);
+        toast.error(msg);
         return null;
       } finally {
         setLoading(false);
@@ -331,6 +331,7 @@ const SchedulePage = () => {
     setBusyActionId(noticeId);
     try {
       await scheduleService.applyNotice(noticeId);
+      setFreeSlots(null);
       toast.success("Đã áp dụng thay đổi vào thời khóa biểu của bạn.");
       await fetchSchedule(activeSemester ?? undefined);
     } catch (err) {
@@ -378,6 +379,7 @@ const SchedulePage = () => {
             }
           : prev,
       );
+      setFreeSlots(null);
       setUnmatchedOverride(null);
       toast.success("Đã hoàn tác thay đổi nghỉ / học bù.");
     } catch (err) {
@@ -967,6 +969,7 @@ const SchedulePage = () => {
         semester={activeSemester}
         entries={entries}
         onCreated={async () => {
+          setFreeSlots(null);
           await fetchSchedule(activeSemester ?? undefined);
         }}
       />

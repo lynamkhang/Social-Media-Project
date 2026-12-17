@@ -4,7 +4,10 @@ import { scheduleService } from "@/services/scheduleService";
 import {
   DAYS_OF_WEEK,
   UIT_PERIODS,
+  formatCanonicalSemester,
+  parseCanonicalSemester,
   type ScheduleEntry,
+  type SemesterTerm,
 } from "@/types/schedule";
 import { cn, extractApiErrorMessage } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -17,6 +20,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { SemesterSelect } from "./SemesterSelect";
 
 interface ScheduleEntryModalProps {
   open: boolean;
@@ -29,23 +33,6 @@ interface ScheduleEntryModalProps {
   onSaved: (entry: ScheduleEntry) => void | Promise<void>;
 }
 
-const TERMS = ["HK1", "HK2", "HK3"] as const;
-type Term = (typeof TERMS)[number];
-
-const parseSemester = (sem?: string | null): { term: Term; year: number } => {
-  const m = sem ? /^(HK[123]) (\d{4})-(\d{4})$/.exec(sem) : null;
-  if (m && Number(m[3]) === Number(m[2]) + 1) {
-    return { term: m[1] as Term, year: Number(m[2]) };
-  }
-  const now = new Date();
-  const y = now.getFullYear();
-  const mo = now.getMonth() + 1;
-  if (mo >= 9) return { term: "HK1", year: y };
-  if (mo === 1) return { term: "HK1", year: y - 1 };
-  if (mo >= 2 && mo <= 6) return { term: "HK2", year: y - 1 };
-  return { term: "HK3", year: y - 1 };
-};
-
 export function ScheduleEntryModal({
   open,
   onOpenChange,
@@ -56,7 +43,7 @@ export function ScheduleEntryModal({
   prefillStartPeriod,
   onSaved,
 }: ScheduleEntryModalProps) {
-  const [term, setTerm] = useState<Term>("HK1");
+  const [term, setTerm] = useState<SemesterTerm>("HK1");
   const [startYear, setStartYear] = useState<number>(new Date().getFullYear());
   const [classCode, setClassCode] = useState("");
   const [courseCode, setCourseCode] = useState("");
@@ -76,7 +63,7 @@ export function ScheduleEntryModal({
     if (!open) return;
     setError(null);
     if (mode === "edit" && entry) {
-      const sem = parseSemester(entry.semester);
+      const sem = parseCanonicalSemester(entry.semester);
       setTerm(sem.term);
       setStartYear(sem.year);
       setClassCode(entry.classCode);
@@ -91,7 +78,7 @@ export function ScheduleEntryModal({
       setEndDate(entry.endDate ?? "");
       setIntervalWeeks(entry.intervalWeeks === 2 ? 2 : 1);
     } else {
-      const sem = parseSemester(defaultSemester);
+      const sem = parseCanonicalSemester(defaultSemester);
       const startP = prefillStartPeriod ?? 1;
       setTerm(sem.term);
       setStartYear(sem.year);
@@ -108,14 +95,6 @@ export function ScheduleEntryModal({
       setIntervalWeeks(1);
     }
   }, [open, mode, entry, defaultSemester, prefillDayOfWeek, prefillStartPeriod]);
-
-  const currentYear = new Date().getFullYear();
-  const yearOptions = Array.from(
-    new Set([
-      ...Array.from({ length: 7 }, (_, i) => currentYear - 4 + i),
-      startYear,
-    ]),
-  ).sort((a, b) => b - a);
 
   const periodInvalid = startPeriod > endPeriod;
   const dateInvalid = Boolean(startDate && endDate && startDate > endDate);
@@ -148,7 +127,7 @@ export function ScheduleEntryModal({
     const derivedCourseCode =
       courseCode.trim().toUpperCase().slice(0, 20) ||
       trimmedClass.split(".")[0].slice(0, 20);
-    const semester = `${term} ${startYear}-${startYear + 1}`;
+    const semester = formatCanonicalSemester(term, startYear);
     const payload = {
       classCode: trimmedClass,
       courseCode: derivedCourseCode,
@@ -203,32 +182,13 @@ export function ScheduleEntryModal({
               <label className="text-xs font-semibold text-foreground">
                 Học kỳ
               </label>
-              <div className="flex gap-2">
-                <select
-                  aria-label="Học kỳ"
-                  value={term}
-                  onChange={(e) => setTerm(e.target.value as Term)}
-                  className="h-10 rounded-lg border border-input bg-card px-3 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30 dark:bg-muted/40"
-                >
-                  {TERMS.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="Năm học"
-                  value={startYear}
-                  onChange={(e) => setStartYear(Number(e.target.value))}
-                  className="h-10 flex-1 rounded-lg border border-input bg-card px-3 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30 dark:bg-muted/40"
-                >
-                  {yearOptions.map((y) => (
-                    <option key={y} value={y}>
-                      {y}-{y + 1}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <SemesterSelect
+                term={term}
+                startYear={startYear}
+                onTermChange={setTerm}
+                onStartYearChange={setStartYear}
+                size="md"
+              />
             </div>
           ) : null}
 

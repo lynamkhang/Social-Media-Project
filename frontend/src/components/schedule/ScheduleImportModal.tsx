@@ -14,8 +14,11 @@ import {
   DAYS_OF_WEEK,
   UIT_PERIODS,
   downloadSampleScheduleCsv,
+  formatCanonicalSemester,
+  parseCanonicalSemester,
   type ParsedScheduleResponse,
   type ScheduleEntryInput,
+  type SemesterTerm,
 } from "@/types/schedule";
 import { cn, extractApiErrorMessage } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -27,6 +30,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { SemesterSelect } from "./SemesterSelect";
 
 interface ScheduleImportModalProps {
   open: boolean;
@@ -38,29 +42,6 @@ interface ScheduleImportModalProps {
 interface EditableRow extends ScheduleEntryInput {
   _rowId: string;
 }
-
-const TERMS = ["HK1", "HK2", "HK3"] as const;
-type Term = (typeof TERMS)[number];
-
-const inferCurrentSemester = (): { term: Term; year: number } => {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = now.getMonth() + 1;
-  if (m >= 9) return { term: "HK1", year: y };
-  if (m === 1) return { term: "HK1", year: y - 1 };
-  if (m >= 2 && m <= 6) return { term: "HK2", year: y - 1 };
-  return { term: "HK3", year: y - 1 };
-};
-
-const parseSemesterParts = (
-  sem?: string | null,
-): { term: Term; year: number } => {
-  const m = sem ? /^(HK[123]) (\d{4})-(\d{4})$/.exec(sem) : null;
-  if (m && Number(m[3]) === Number(m[2]) + 1) {
-    return { term: m[1] as Term, year: Number(m[2]) };
-  }
-  return inferCurrentSemester();
-};
 
 const validateRow = (row: EditableRow): string | null => {
   if (!row.classCode.trim()) return "Thiếu mã lớp";
@@ -79,7 +60,7 @@ export function ScheduleImportModal({
   onImported,
 }: ScheduleImportModalProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const initialSem = parseSemesterParts(defaultSemester);
+  const initialSem = parseCanonicalSemester(defaultSemester);
 
   const [dragging, setDragging] = useState(false);
   const [parsing, setParsing] = useState(false);
@@ -88,27 +69,19 @@ export function ScheduleImportModal({
   const [fileName, setFileName] = useState<string>("");
   const [parsed, setParsed] = useState<ParsedScheduleResponse | null>(null);
   const [rows, setRows] = useState<EditableRow[]>([]);
-  const [term, setTerm] = useState<Term>(initialSem.term);
+  const [term, setTerm] = useState<SemesterTerm>(initialSem.term);
   const [startYear, setStartYear] = useState<number>(initialSem.year);
   const [mode, setMode] = useState<"merge" | "replace">("merge");
 
   useEffect(() => {
     if (!open || parsed) return;
-    const sem = parseSemesterParts(defaultSemester);
+    const sem = parseCanonicalSemester(defaultSemester);
     setTerm(sem.term);
     setStartYear(sem.year);
   }, [open, parsed, defaultSemester]);
 
-  const currentYear = new Date().getFullYear();
-  const yearOptions = Array.from(
-    new Set([
-      ...Array.from({ length: 7 }, (_, i) => currentYear - 4 + i),
-      startYear,
-    ]),
-  ).sort((a, b) => b - a);
-
   const resetState = () => {
-    const sem = parseSemesterParts(defaultSemester);
+    const sem = parseCanonicalSemester(defaultSemester);
     setDragging(false);
     setParsing(false);
     setSaving(false);
@@ -135,7 +108,9 @@ export function ScheduleImportModal({
     setFileName(file.name);
     try {
       const result = await scheduleService.parseFile(file);
-      const sem = parseSemesterParts(result.detectedSemester || defaultSemester);
+      const sem = parseCanonicalSemester(
+        result.detectedSemester || defaultSemester,
+      );
       setParsed(result);
       setTerm(sem.term);
       setStartYear(sem.year);
@@ -163,8 +138,13 @@ export function ScheduleImportModal({
         if (r._rowId !== rowId) return r;
         const next = { ...r, ...patch };
         if (patch.classCode !== undefined) {
-          const prevPrefix = r.classCode.trim().split(".")[0];
-          if (!r.courseCode || r.courseCode === prevPrefix) {
+          const prevPrefix = r.classCode
+            .trim()
+            .toUpperCase()
+            .split(".")[0]
+            .slice(0, 20);
+          const currentCourse = r.courseCode?.trim().toUpperCase() ?? "";
+          if (!currentCourse || currentCourse === prevPrefix) {
             next.courseCode = patch.classCode
               .trim()
               .toUpperCase()
@@ -186,7 +166,7 @@ export function ScheduleImportModal({
     0,
   );
   const exceedsLimit = rows.length > 100;
-  const semesterValue = `${term} ${startYear}-${startYear + 1}`;
+  const semesterValue = formatCanonicalSemester(term, startYear);
 
   const handleImport = async () => {
     if (!parsed || rows.length === 0 || invalidCount > 0 || exceedsLimit || saving) {
@@ -376,32 +356,12 @@ export function ScheduleImportModal({
                 <label className="text-xs font-semibold text-foreground">
                   Học kỳ áp dụng
                 </label>
-                <div className="flex gap-2">
-                  <select
-                    aria-label="Học kỳ"
-                    value={term}
-                    onChange={(e) => setTerm(e.target.value as Term)}
-                    className="h-9 rounded-lg border border-input bg-card px-2.5 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 dark:bg-muted/40"
-                  >
-                    {TERMS.map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    aria-label="Năm học"
-                    value={startYear}
-                    onChange={(e) => setStartYear(Number(e.target.value))}
-                    className="h-9 flex-1 rounded-lg border border-input bg-card px-2.5 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 dark:bg-muted/40"
-                  >
-                    {yearOptions.map((y) => (
-                      <option key={y} value={y}>
-                        {y}-{y + 1}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <SemesterSelect
+                  term={term}
+                  startYear={startYear}
+                  onTermChange={setTerm}
+                  onStartYearChange={setStartYear}
+                />
               </div>
 
               <div className="space-y-1.5">

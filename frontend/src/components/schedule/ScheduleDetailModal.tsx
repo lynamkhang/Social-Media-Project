@@ -127,8 +127,8 @@ export function ScheduleDetailModal({
       fullName: item.fullName,
       avatarUrl: item.avatarUrl,
     });
+    onOpenChange(false);
     if (!opened) {
-      onOpenChange(false);
       navigate("/chat");
     }
   };

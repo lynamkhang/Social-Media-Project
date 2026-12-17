@@ -5,9 +5,12 @@ import { scheduleService } from "@/services/scheduleService";
 import { useAuthStore } from "@/stores/useAuthStore";
 import {
   UIT_PERIODS,
+  formatCanonicalSemester,
+  parseCanonicalSemester,
   type LecturerOption,
   type ScheduleEntry,
   type ScheduleOverrideType,
+  type SemesterTerm,
 } from "@/types/schedule";
 import { cn, extractApiErrorMessage } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -21,6 +24,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import UserAvatar from "@/components/profile/UserAvatar";
+import { SemesterSelect } from "./SemesterSelect";
 
 interface ScheduleNoticeModalProps {
   open: boolean;
@@ -30,23 +34,6 @@ interface ScheduleNoticeModalProps {
   entries?: ScheduleEntry[];
   onCreated: () => void | Promise<void>;
 }
-
-const TERMS = ["HK1", "HK2", "HK3"] as const;
-type Term = (typeof TERMS)[number];
-
-const parseSemester = (sem?: string | null): { term: Term; year: number } => {
-  const m = sem ? /^(HK[123]) (\d{4})-(\d{4})$/.exec(sem) : null;
-  if (m && Number(m[3]) === Number(m[2]) + 1) {
-    return { term: m[1] as Term, year: Number(m[2]) };
-  }
-  const now = new Date();
-  const y = now.getFullYear();
-  const mo = now.getMonth() + 1;
-  if (mo >= 9) return { term: "HK1", year: y };
-  if (mo === 1) return { term: "HK1", year: y - 1 };
-  if (mo >= 2 && mo <= 6) return { term: "HK2", year: y - 1 };
-  return { term: "HK3", year: y - 1 };
-};
 
 export function ScheduleNoticeModal({
   open,
@@ -59,7 +46,7 @@ export function ScheduleNoticeModal({
   const isLecturer = useAuthStore((s) => s.user?.role === "lecturer");
 
   const [tab, setTab] = useState<"propose" | "personal">("propose");
-  const [term, setTerm] = useState<Term>("HK1");
+  const [term, setTerm] = useState<SemesterTerm>("HK1");
   const [startYear, setStartYear] = useState<number>(new Date().getFullYear());
   const [classCode, setClassCode] = useState("");
   const [courseCode, setCourseCode] = useState("");
@@ -98,7 +85,7 @@ export function ScheduleNoticeModal({
   useEffect(() => {
     if (!open) return;
     const baseEntry = entry ?? entries[0] ?? null;
-    const sem = parseSemester(entry?.semester ?? semester);
+    const sem = parseCanonicalSemester(entry?.semester ?? semester);
     setTab("propose");
     setTerm(sem.term);
     setStartYear(sem.year);
@@ -116,6 +103,8 @@ export function ScheduleNoticeModal({
     setReason("");
     setWantPost(false);
     setLecturerQuery("");
+    setLecturers([]);
+    setLoadingLecturers(!isLecturer);
     setSelectedLecturerId("");
     setPersonalType("cancel");
     setPersonalDate("");
@@ -126,15 +115,16 @@ export function ScheduleNoticeModal({
     setError(null);
   }, [open, entry, semester, entries, isLecturer]);
 
-  const activeSemester = entry?.semester ?? `${term} ${startYear}-${startYear + 1}`;
+  const activeSemester =
+    entry?.semester ?? formatCanonicalSemester(term, startYear);
   const trimmedClassCode = classCode.trim().toUpperCase();
 
   // Debounced lecturer search for student proposal tab
   useEffect(() => {
     if (!open || isLecturer || tab !== "propose") return;
     let cancelled = false;
+    setLoadingLecturers(true);
     const timer = window.setTimeout(() => {
-      setLoadingLecturers(true);
       void scheduleService
         .searchLecturers({
           q: lecturerQuery.trim() || undefined,
@@ -147,11 +137,14 @@ export function ScheduleNoticeModal({
           setSelectedLecturerId((prev) => {
             if (prev && list.some((l) => l._id === prev)) return prev;
             const autoMatch = list.find((l) => l.matchesClass);
-            return autoMatch ? autoMatch._id : prev;
+            return autoMatch ? autoMatch._id : "";
           });
         })
         .catch(() => {
-          if (!cancelled) setLecturers([]);
+          if (!cancelled) {
+            setLecturers([]);
+            setSelectedLecturerId("");
+          }
         })
         .finally(() => {
           if (!cancelled) setLoadingLecturers(false);
@@ -162,14 +155,6 @@ export function ScheduleNoticeModal({
       window.clearTimeout(timer);
     };
   }, [open, isLecturer, tab, lecturerQuery, trimmedClassCode, activeSemester]);
-
-  const currentYear = new Date().getFullYear();
-  const yearOptions = Array.from(
-    new Set([
-      ...Array.from({ length: 7 }, (_, i) => currentYear - 4 + i),
-      startYear,
-    ]),
-  ).sort((a, b) => b - a);
 
   const uniqueClasses = Array.from(
     new Map(entries.map((e) => [e.classCode.toUpperCase(), e])).values(),
@@ -319,32 +304,12 @@ export function ScheduleNoticeModal({
     </div>
   ) : (
     <div className="space-y-2.5 rounded-xl border border-border bg-muted/25 p-3">
-      <div className="flex gap-2">
-        <select
-          aria-label="Học kỳ"
-          value={term}
-          onChange={(e) => setTerm(e.target.value as Term)}
-          className="h-9 rounded-lg border border-input bg-card px-2.5 text-xs text-foreground outline-none focus-visible:border-ring dark:bg-muted/40"
-        >
-          {TERMS.map((t) => (
-            <option key={t} value={t}>
-              {t}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Năm học"
-          value={startYear}
-          onChange={(e) => setStartYear(Number(e.target.value))}
-          className="h-9 flex-1 rounded-lg border border-input bg-card px-2.5 text-xs text-foreground outline-none focus-visible:border-ring dark:bg-muted/40"
-        >
-          {yearOptions.map((y) => (
-            <option key={y} value={y}>
-              {y}-{y + 1}
-            </option>
-          ))}
-        </select>
-      </div>
+      <SemesterSelect
+        term={term}
+        startYear={startYear}
+        onTermChange={setTerm}
+        onStartYearChange={setStartYear}
+      />
 
       {uniqueClasses.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
@@ -369,7 +334,10 @@ export function ScheduleNoticeModal({
       <div className="grid gap-2 sm:grid-cols-2">
         <Input
           value={classCode}
-          onChange={(e) => setClassCode(e.target.value)}
+          onChange={(e) => {
+            setClassCode(e.target.value);
+            setCourseCode("");
+          }}
           placeholder="Mã lớp (VD: IE224.P11.CNCL)"
           maxLength={40}
           required
