@@ -1,6 +1,8 @@
 import { memo, useEffect, useState } from "react";
 import { Link } from "react-router";
 import {
+  CalendarDays,
+  CheckCircle2,
   Globe,
   Heart,
   Lock,
@@ -15,8 +17,10 @@ import {
 import { toast } from "sonner";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { usePostStore } from "@/stores/usePostStore";
+import { scheduleService } from "@/services/scheduleService";
 import type { Post, PostAuthor, PostMediaItem, PostVisibility } from "@/types/post";
-import { cn, formatOnlineTime } from "@/lib/utils";
+import { formatDateDMY, UIT_PERIODS } from "@/types/schedule";
+import { cn, extractApiErrorMessage, formatOnlineTime } from "@/lib/utils";
 import { Card } from "../ui/card";
 import { Button } from "../ui/button";
 import {
@@ -42,6 +46,12 @@ const VISIBILITY_META: Record<
 
 const CAPTION_TRUNCATE_LIMIT = 280;
 const EMPTY_MEDIA: PostMediaItem[] = [];
+
+const getPeriodTimeRange = (start: number, end: number): string => {
+  const startTime = UIT_PERIODS.find((p) => p.period === start)?.start;
+  const endTime = UIT_PERIODS.find((p) => p.period === end)?.end;
+  return startTime && endTime ? `${startTime}–${endTime}` : "";
+};
 
 interface PostCardProps {
   post: Post;
@@ -73,6 +83,16 @@ const PostCardBase = ({ post }: PostCardProps) => {
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [appliedNotice, setAppliedNotice] = useState(
+    Boolean(post.scheduleNoticeMeta?.isApplied),
+  );
+  const [applyingNotice, setApplyingNotice] = useState(false);
+
+  useEffect(() => {
+    if (post.scheduleNoticeMeta?.isApplied) {
+      setAppliedNotice(true);
+    }
+  }, [post.scheduleNoticeMeta?.isApplied]);
 
   useEffect(() => {
     if (focusedCommentSeq === null) return;
@@ -104,6 +124,42 @@ const PostCardBase = ({ post }: PostCardProps) => {
 
   const locationName =
     typeof post.location?.name === "string" ? post.location.name : "";
+
+  const notice = post.scheduleNotice;
+  const lecturerName =
+    notice && typeof notice.lecturerId === "object" && notice.lecturerId !== null
+      ? notice.lecturerId.fullName
+      : "";
+  const cancelPeriodText = (() => {
+    if (!notice?.cancelStartPeriod) return "";
+    const start = notice.cancelStartPeriod;
+    const end =
+      notice.cancelEndPeriod && notice.cancelEndPeriod >= start
+        ? notice.cancelEndPeriod
+        : start;
+    const label = start === end ? `Tiết ${start}` : `Tiết ${start}–${end}`;
+    const timeRange = getPeriodTimeRange(start, end);
+    return timeRange ? `${label} (${timeRange})` : label;
+  })();
+  const makeupTimeText = notice?.makeup
+    ? getPeriodTimeRange(notice.makeup.startPeriod, notice.makeup.endPeriod)
+    : "";
+
+  const handleApplyNotice = async () => {
+    if (!notice || applyingNotice || appliedNotice) return;
+    setApplyingNotice(true);
+    try {
+      await scheduleService.applyNotice(notice._id);
+      setAppliedNotice(true);
+      toast.success("Đã áp dụng thay đổi vào lịch học của bạn");
+    } catch (error) {
+      toast.error(
+        extractApiErrorMessage(error, "Không thể áp dụng thay đổi lịch học."),
+      );
+    } finally {
+      setApplyingNotice(false);
+    }
+  };
 
   const handleConfirmDelete = async () => {
     setDeleting(true);
@@ -260,6 +316,67 @@ const PostCardBase = ({ post }: PostCardProps) => {
                 #{tag}
               </Link>
             ))}
+          </div>
+        ) : null}
+
+        {notice ? (
+          <div className="mt-3 rounded-xl border border-primary/25 bg-secondary/55 p-3.5 text-sm dark:border-primary/30 dark:bg-secondary/40">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary">
+                <CalendarDays className="size-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  Đã được giảng viên xác nhận · {notice.classCode}
+                  {lecturerName ? ` · ${lecturerName}` : ""}
+                </span>
+              </span>
+              <Link
+                to="/schedule"
+                className="text-xs font-medium text-primary hover:underline"
+              >
+                Mở lịch học
+              </Link>
+            </div>
+
+            {notice.cancelDate || notice.makeup ? (
+              <div className="mt-2 space-y-1 text-xs text-foreground">
+                {notice.cancelDate ? (
+                  <p>
+                    <span className="font-semibold text-destructive">Nghỉ:</span>{" "}
+                    {formatDateDMY(notice.cancelDate)}
+                    {cancelPeriodText ? ` · ${cancelPeriodText}` : ""}
+                  </p>
+                ) : null}
+                {notice.makeup ? (
+                  <p>
+                    <span className="font-semibold text-success">Học bù:</span>{" "}
+                    {formatDateDMY(notice.makeup.date)} · Tiết{" "}
+                    {notice.makeup.startPeriod}–{notice.makeup.endPeriod}
+                    {makeupTimeText ? ` (${makeupTimeText})` : ""}
+                    {notice.makeup.room ? ` · Phòng ${notice.makeup.room}` : ""}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+
+            {post.scheduleNoticeMeta?.isEnrolled ? (
+              <div className="mt-2.5 flex items-center justify-end">
+                {appliedNotice ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-success/15 px-2.5 py-1 text-xs font-semibold text-success">
+                    <CheckCircle2 className="size-3.5" aria-hidden="true" />
+                    <span>Đã áp dụng</span>
+                  </span>
+                ) : (
+                  <Button
+                    type="button"
+                    size="xs"
+                    loading={applyingNotice}
+                    onClick={() => void handleApplyNotice()}
+                  >
+                    Áp dụng vào lịch
+                  </Button>
+                )}
+              </div>
+            ) : null}
           </div>
         ) : null}
 

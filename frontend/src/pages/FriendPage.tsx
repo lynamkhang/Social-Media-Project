@@ -269,16 +269,29 @@ const FriendPage = () => {
                     <p className="truncate font-semibold text-foreground hover:text-primary transition-smooth">
                       {u.fullName}
                     </p>
-                    {u.username ? (
-                      <p className="truncate text-xs text-muted-foreground">
-                        @{u.username}
+                    {u.sharedClasses && u.sharedClasses.length > 0 ? (
+                      <p className="mt-0.5 truncate text-xs font-medium text-primary">
+                        {u.sharedClasses.length === 1
+                          ? `Cùng lớp ${u.sharedClasses[0]}`
+                          : `Cùng ${u.sharedClasses.length} lớp (${u.sharedClasses[0]})`}
+                        {u.mutualFriendsCount > 0
+                          ? ` · ${u.mutualFriendsCount} bạn chung`
+                          : ""}
                       </p>
-                    ) : null}
-                    {u.mutualFriendsCount > 0 ? (
-                      <p className="mt-0.5 text-xs font-medium text-accent-teal">
-                        {u.mutualFriendsCount} bạn chung
-                      </p>
-                    ) : null}
+                    ) : (
+                      <>
+                        {u.username ? (
+                          <p className="truncate text-xs text-muted-foreground">
+                            @{u.username}
+                          </p>
+                        ) : null}
+                        {u.mutualFriendsCount > 0 ? (
+                          <p className="mt-0.5 text-xs font-medium text-accent-teal">
+                            {u.mutualFriendsCount} bạn chung
+                          </p>
+                        ) : null}
+                      </>
+                    )}
                   </div>
                 </Link>
 

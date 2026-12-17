@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import {
   Bell,
+  CalendarDays,
   Check,
   CheckCheck,
   Heart,
@@ -45,14 +46,22 @@ const describeNotification = (n: AppNotification): string => {
       return n.preview
         ? `đã xóa bạn khỏi nhóm "${n.preview}"`
         : "đã xóa bạn khỏi nhóm trò chuyện";
-    case "schedule_approval_request":
-      return n.preview
+    case "schedule_approval_request": {
+      const base = n.preview
         ? `đề xuất thay đổi lịch học: ${n.preview}`
         : "đề xuất thay đổi lịch học";
-    case "schedule_change":
-      return n.preview
+      if (n.status === "accepted") return `${base} · Đã duyệt`;
+      if (n.status === "declined") return `${base} · Đã từ chối`;
+      return base;
+    }
+    case "schedule_change": {
+      const base = n.preview
         ? `thông báo lịch học: ${n.preview}`
         : "đã thông báo thay đổi lịch học";
+      if (n.status === "accepted") return `${base} · Đã áp dụng`;
+      if (n.status === "declined") return `${base} · Đã bỏ qua`;
+      return base;
+    }
     case "schedule_notice_reviewed":
       return n.preview
         ? `đã phản hồi đề xuất lịch học: ${n.preview}`
@@ -90,6 +99,14 @@ const NotificationTypeBadge = ({ type }: { type: AppNotification["type"] }) => {
           <UserMinus className="size-2.5" aria-hidden="true" />
         </span>
       );
+    case "schedule_approval_request":
+    case "schedule_change":
+    case "schedule_notice_reviewed":
+      return (
+        <span className={cn(base, "bg-primary")}>
+          <CalendarDays className="size-2.5" aria-hidden="true" />
+        </span>
+      );
     default:
       return (
         <span className={cn(base, "bg-primary")}>
@@ -117,6 +134,16 @@ export function NotificationPopover() {
   const markAllRead = useNotificationStore((s) => s.markAllRead);
   const acceptGroupInvite = useNotificationStore((s) => s.acceptGroupInvite);
   const declineGroupInvite = useNotificationStore((s) => s.declineGroupInvite);
+  const approveScheduleNotice = useNotificationStore(
+    (s) => s.approveScheduleNotice,
+  );
+  const rejectScheduleNotice = useNotificationStore(
+    (s) => s.rejectScheduleNotice,
+  );
+  const applyScheduleNotice = useNotificationStore((s) => s.applyScheduleNotice);
+  const dismissScheduleNotice = useNotificationStore(
+    (s) => s.dismissScheduleNotice,
+  );
 
   const unreadConversations = useMemo(
     () =>
@@ -124,24 +151,38 @@ export function NotificationPopover() {
     [conversations, userId],
   );
 
-  const { pendingGroupInvites, activityNotifications } = useMemo(() => {
-    const pending: AppNotification[] = [];
-    const activity: AppNotification[] = [];
-    for (const n of notifications) {
-      if (n.type === "group_invite" && n.status === "pending") {
-        pending.push(n);
-      } else {
-        activity.push(n);
+  const { pendingGroupInvites, pendingScheduleNotices, activityNotifications } =
+    useMemo(() => {
+      const pending: AppNotification[] = [];
+      const schedulePending: AppNotification[] = [];
+      const activity: AppNotification[] = [];
+      for (const n of notifications) {
+        if (n.type === "group_invite" && n.status === "pending") {
+          pending.push(n);
+        } else if (
+          (n.type === "schedule_approval_request" ||
+            n.type === "schedule_change") &&
+          n.status === "pending" &&
+          n.scheduleNoticeId
+        ) {
+          schedulePending.push(n);
+        } else {
+          activity.push(n);
+        }
       }
-    }
-    return { pendingGroupInvites: pending, activityNotifications: activity };
-  }, [notifications]);
+      return {
+        pendingGroupInvites: pending,
+        pendingScheduleNotices: schedulePending,
+        activityNotifications: activity,
+      };
+    }, [notifications]);
 
   const badgeCount =
     receivedRequests.length + unreadConversations.length + unreadNotifCount;
   const hasAnyItem =
     receivedRequests.length > 0 ||
     pendingGroupInvites.length > 0 ||
+    pendingScheduleNotices.length > 0 ||
     unreadConversations.length > 0 ||
     activityNotifications.length > 0;
 
@@ -160,6 +201,15 @@ export function NotificationPopover() {
 
     if (n.type === "friend_accepted") {
       navigate(`/profile/${n.actor.username || n.actor._id}`);
+      return;
+    }
+
+    if (
+      n.type === "schedule_approval_request" ||
+      n.type === "schedule_change" ||
+      n.type === "schedule_notice_reviewed"
+    ) {
+      navigate("/schedule");
       return;
     }
 
@@ -359,6 +409,79 @@ export function NotificationPopover() {
                                 aria-label={`Từ chối vào nhóm ${invite.preview}`}
                               >
                                 <X className="size-3.5" />
+                              </Button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
+
+                {pendingScheduleNotices.length > 0 ? (
+                  <div className="p-2">
+                    <p className="flex items-center gap-1.5 px-2 py-1 text-xs font-semibold text-muted-foreground">
+                      <CalendarDays className="size-3.5" aria-hidden="true" />
+                      Thay đổi lịch học ({pendingScheduleNotices.length})
+                    </p>
+                    <div className="space-y-1">
+                      {pendingScheduleNotices.map((n) => {
+                        const busy = actingId === n._id;
+                        const noticeId = n.scheduleNoticeId!;
+                        const isApproval = n.type === "schedule_approval_request";
+                        return (
+                          <div
+                            key={n._id}
+                            className="rounded-xl bg-secondary/40 p-2.5 transition-smooth hover:bg-secondary/70"
+                          >
+                            <div className="flex items-start gap-2.5">
+                              <div className="relative mt-0.5 shrink-0">
+                                <UserAvatar
+                                  type="chat"
+                                  name={n.actor.fullName}
+                                  avatarUrl={n.actor.avatarUrl ?? undefined}
+                                />
+                                <NotificationTypeBadge type={n.type} />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs leading-snug text-foreground">
+                                  <span className="font-semibold">
+                                    {n.actor.fullName}
+                                  </span>{" "}
+                                  {describeNotification(n)}
+                                </p>
+                                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                                  {formatOnlineTime(new Date(n.createdAt))}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="mt-2 flex flex-wrap items-center justify-end gap-1.5">
+                              <Button
+                                type="button"
+                                size="xs"
+                                disabled={busy}
+                                onClick={() =>
+                                  void (isApproval
+                                    ? approveScheduleNotice(n._id, noticeId)
+                                    : applyScheduleNotice(n._id, noticeId))
+                                }
+                              >
+                                {isApproval
+                                  ? "Duyệt & gửi lớp"
+                                  : "Áp dụng vào lịch"}
+                              </Button>
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="outline"
+                                disabled={busy}
+                                onClick={() =>
+                                  void (isApproval
+                                    ? rejectScheduleNotice(n._id, noticeId)
+                                    : dismissScheduleNotice(n._id, noticeId))
+                                }
+                              >
+                                {isApproval ? "Từ chối" : "Bỏ qua"}
                               </Button>
                             </div>
                           </div>
