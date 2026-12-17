@@ -75,6 +75,18 @@ import Notification, { NOTIFICATION_TYPES } from "./models/Notification.js";
 import ScheduleEntry from "./models/ScheduleEntry.js";
 import ScheduleNotice from "./models/ScheduleNotice.js";
 import ScheduleOverride from "./models/ScheduleOverride.js";
+import Conversation from "./models/Conversation.js";
+import {
+  getSchedule,
+  parseScheduleUpload,
+  importSchedule,
+  createScheduleEntry,
+  updateScheduleEntry,
+  deleteScheduleEntry,
+  updateScheduleVisibility,
+  getClassmates,
+  getFreeSlots,
+} from "./controllers/scheduleController.js";
 
 test("isValidObjectIdString rejects 12-char strings and non-hex values", () => {
   assert.equal(isValidObjectIdString("507f1f77bcf86cd799439011"), true);
@@ -1620,4 +1632,1004 @@ test("Schedule models and User/Notification/Post updates validate valid docs and
   assert.ok(new ScheduleOverride({ ...validOverride.toObject(), type: "reschedule" }).validateSync()?.errors?.type);
   assert.ok(new ScheduleOverride({ ...validOverride.toObject(), semester: "2024" }).validateSync()?.errors?.semester);
   assert.ok(new ScheduleOverride({ ...validOverride.toObject(), dayOfWeek: 1 }).validateSync()?.errors?.dayOfWeek);
+});
+
+test("scheduleController rejects invalid inputs with 400 before DB access", async () => {
+  const makeRes = () => ({
+    statusCode: 200,
+    body: null,
+    status(c) {
+      this.statusCode = c;
+      return this;
+    },
+    json(b) {
+      this.body = b;
+      return this;
+    },
+  });
+  const uid = "507f1f77bcf86cd799439011";
+  const user = { _id: uid, fullName: "Sinh viên A", scheduleVisibility: "friends_summary" };
+
+  const origDistinct = ScheduleEntry.distinct;
+  const origFind = ScheduleEntry.find;
+  const origCreate = ScheduleEntry.create;
+  const origUpdate = ScheduleEntry.findOneAndUpdate;
+  const origDelete = ScheduleEntry.findOneAndDelete;
+  const origUserUpdate = User.findByIdAndUpdate;
+  const origFriendFind = Friend.find;
+  const origConvFind = Conversation.findById;
+
+  let dbCalled = false;
+  const tripDb = () => {
+    dbCalled = true;
+    throw new Error("DB should not be called on invalid input");
+  };
+
+  ScheduleEntry.distinct = tripDb;
+  ScheduleEntry.find = tripDb;
+  ScheduleEntry.create = tripDb;
+  ScheduleEntry.findOneAndUpdate = tripDb;
+  ScheduleEntry.findOneAndDelete = tripDb;
+  User.findByIdAndUpdate = tripDb;
+  Friend.find = tripDb;
+  Conversation.findById = tripDb;
+
+  try {
+    // getSchedule: invalid semester
+    const rBadSem = makeRes();
+    await getSchedule({ query: { semester: "Học kỳ 1" }, user }, rBadSem);
+    assert.equal(rBadSem.statusCode, 400);
+
+    const rNoSqlSem = makeRes();
+    await getSchedule({ query: { semester: { $ne: "" } }, user }, rNoSqlSem);
+    assert.equal(rNoSqlSem.statusCode, 400);
+
+    // parseScheduleUpload: missing file
+    const rNoFile = makeRes();
+    await parseScheduleUpload({ file: null, user }, rNoFile);
+    assert.equal(rNoFile.statusCode, 400);
+
+    // createScheduleEntry: invalid semester, startPeriod > endPeriod, invalid dayOfWeek, endDate < startDate
+    const validEntryBody = {
+      semester: "HK1 2024-2025",
+      courseCode: "IE224",
+      classCode: "IE224.P11.CNCL",
+      courseName: "PTTK hướng đối tượng",
+      dayOfWeek: 3,
+      startPeriod: 6,
+      endPeriod: 9,
+    };
+
+    const rEntryBadSem = makeRes();
+    await createScheduleEntry({ body: { ...validEntryBody, semester: "HK1 2024-2026" }, user }, rEntryBadSem);
+    assert.equal(rEntryBadSem.statusCode, 400);
+
+    const rEntryBadPeriods = makeRes();
+    await createScheduleEntry({ body: { ...validEntryBody, startPeriod: 9, endPeriod: 6 }, user }, rEntryBadPeriods);
+    assert.equal(rEntryBadPeriods.statusCode, 400);
+
+    const rEntryBadDay = makeRes();
+    await createScheduleEntry({ body: { ...validEntryBody, dayOfWeek: 1 }, user }, rEntryBadDay);
+    assert.equal(rEntryBadDay.statusCode, 400);
+
+    const rEntryBadDates = makeRes();
+    await createScheduleEntry(
+      { body: { ...validEntryBody, startDate: "2024-10-10", endDate: "2024-09-01" }, user },
+      rEntryBadDates,
+    );
+    assert.equal(rEntryBadDates.statusCode, 400);
+
+    // updateScheduleEntry & deleteScheduleEntry: invalid entryId
+    const rUpdateBadId = makeRes();
+    await updateScheduleEntry({ params: { entryId: "not-a-valid-id" }, body: validEntryBody, user }, rUpdateBadId);
+    assert.equal(rUpdateBadId.statusCode, 400);
+
+    const rDeleteBadId = makeRes();
+    await deleteScheduleEntry({ params: { entryId: "123456789012" }, user }, rDeleteBadId);
+    assert.equal(rDeleteBadId.statusCode, 400);
+
+    // updateScheduleVisibility: invalid enum & NoSQL object
+    const rBadVis = makeRes();
+    await updateScheduleVisibility({ body: { scheduleVisibility: "public" }, user }, rBadVis);
+    assert.equal(rBadVis.statusCode, 400);
+
+    const rNoSqlVis = makeRes();
+    await updateScheduleVisibility({ body: { scheduleVisibility: { $ne: "private" } }, user }, rNoSqlVis);
+    assert.equal(rNoSqlVis.statusCode, 400);
+
+    // getClassmates: invalid semester & missing classCode
+    const rCmBadSem = makeRes();
+    await getClassmates({ query: { semester: "bad", classCode: "IE224.P11" }, user }, rCmBadSem);
+    assert.equal(rCmBadSem.statusCode, 400);
+
+    const rCmNoClass = makeRes();
+    await getClassmates({ query: { semester: "HK1 2024-2025", classCode: "   " }, user }, rCmNoClass);
+    assert.equal(rCmNoClass.statusCode, 400);
+
+    // getFreeSlots: > 15 friendIds, non-Monday weekStart, missing targets, invalid conversationId
+    const sixteenFriends = Array.from(
+      { length: 16 },
+      (_, i) => `507f1f77bcf86cd79943${String(2000 + i).padStart(4, "0")}`,
+    ).join(",");
+    const rFsTooMany = makeRes();
+    await getFreeSlots(
+      { query: { semester: "HK1 2024-2025", friendIds: sixteenFriends }, user },
+      rFsTooMany,
+    );
+    assert.equal(rFsTooMany.statusCode, 400);
+
+    const rFsNonMonday = makeRes();
+    await getFreeSlots(
+      {
+        query: {
+          semester: "HK1 2024-2025",
+          weekStart: "2024-09-03", // Tuesday
+          friendIds: "507f1f77bcf86cd799439012",
+        },
+        user,
+      },
+      rFsNonMonday,
+    );
+    assert.equal(rFsNonMonday.statusCode, 400);
+
+    const rFsNoTarget = makeRes();
+    await getFreeSlots({ query: { semester: "HK1 2024-2025" }, user }, rFsNoTarget);
+    assert.equal(rFsNoTarget.statusCode, 400);
+
+    const rFsBadConv = makeRes();
+    await getFreeSlots(
+      { query: { semester: "HK1 2024-2025", conversationId: "bad-id" }, user },
+      rFsBadConv,
+    );
+    assert.equal(rFsBadConv.statusCode, 400);
+
+    assert.equal(dbCalled, false);
+  } finally {
+    ScheduleEntry.distinct = origDistinct;
+    ScheduleEntry.find = origFind;
+    ScheduleEntry.create = origCreate;
+    ScheduleEntry.findOneAndUpdate = origUpdate;
+    ScheduleEntry.findOneAndDelete = origDelete;
+    User.findByIdAndUpdate = origUserUpdate;
+    Friend.find = origFriendFind;
+    Conversation.findById = origConvFind;
+  }
+});
+
+test("getClassmates excludes private/blocked friends, deduplicates, and enforces room/lecturer privacy", async () => {
+  const makeRes = () => ({
+    statusCode: 200,
+    body: null,
+    status(c) {
+      this.statusCode = c;
+      return this;
+    },
+    json(b) {
+      this.body = b;
+      return this;
+    },
+  });
+
+  const viewerId = "507f1f77bcf86cd799439011";
+  const summaryFriendId = "507f1f77bcf86cd799439012";
+  const fullFriendId = "507f1f77bcf86cd799439013";
+  const privateFriendId = "507f1f77bcf86cd799439014";
+  const blockedFriendId = "507f1f77bcf86cd799439015";
+  const sameCourseFriendId = "507f1f77bcf86cd799439016";
+
+  const origFriendFind = Friend.find;
+  const origBlockFind = Block.find;
+  const origUserFind = User.find;
+  const origEntryFind = ScheduleEntry.find;
+
+  let capturedUserQuery = null;
+
+  try {
+    Friend.find = () => ({
+      select: () => ({
+        lean: async () => [
+          { userA: viewerId, userB: summaryFriendId },
+          { userA: viewerId, userB: fullFriendId },
+          { userA: viewerId, userB: privateFriendId },
+          { userA: viewerId, userB: blockedFriendId },
+          { userA: viewerId, userB: sameCourseFriendId },
+        ],
+      }),
+    });
+    Block.find = () => ({
+      select: () => ({
+        lean: async () => [{ blockerId: blockedFriendId, blockedId: viewerId }],
+      }),
+    });
+    User.find = (query) => {
+      capturedUserQuery = query;
+      const requested = new Set((query._id?.$in || []).map(String));
+      const allUsers = [
+        {
+          _id: summaryFriendId,
+          username: "an_summary",
+          fullName: "Nguyễn Văn An",
+          avatarUrl: "a.png",
+          scheduleVisibility: "friends_summary",
+        },
+        {
+          _id: fullFriendId,
+          username: "binh_full",
+          fullName: "Trần Thị Bình",
+          avatarUrl: "b.png",
+          scheduleVisibility: "friends_full",
+        },
+        {
+          _id: privateFriendId,
+          username: "chi_private",
+          fullName: "Lê Văn Chi",
+          avatarUrl: null,
+          scheduleVisibility: "private",
+        },
+        {
+          _id: sameCourseFriendId,
+          username: "dung_course",
+          fullName: "Phạm Thị Dung",
+          avatarUrl: null,
+          scheduleVisibility: "friends_summary",
+        },
+      ].filter(
+        (u) =>
+          requested.has(u._id) &&
+          (query.scheduleVisibility?.$ne ? u.scheduleVisibility !== query.scheduleVisibility.$ne : true),
+      );
+      return {
+        select: () => ({
+          lean: async () => allUsers,
+        }),
+      };
+    };
+    ScheduleEntry.find = () => ({
+      select: () => ({
+        lean: async () => [
+          // Place same-course row BEFORE exact-class row for summaryFriendId to verify exactClass priority & dedup
+          {
+            userId: summaryFriendId,
+            classCode: "IE224.P12",
+            courseCode: "IE224",
+            dayOfWeek: 2,
+            startPeriod: 1,
+            endPeriod: 3,
+            room: "B1.01",
+            lecturer: "GV X",
+          },
+          {
+            userId: summaryFriendId,
+            classCode: "IE224.P11.CNCL",
+            courseCode: "IE224",
+            dayOfWeek: 3,
+            startPeriod: 6,
+            endPeriod: 9,
+            room: "B3.12",
+            lecturer: "Nguyễn Văn A",
+          },
+          {
+            userId: fullFriendId,
+            classCode: "IE224.P11.CNCL",
+            courseCode: "IE224",
+            dayOfWeek: 3,
+            startPeriod: 6,
+            endPeriod: 9,
+            room: "B3.12",
+            lecturer: "Nguyễn Văn A",
+          },
+          {
+            userId: sameCourseFriendId,
+            classCode: "IE224.P21",
+            courseCode: "IE224",
+            dayOfWeek: 5,
+            startPeriod: 1,
+            endPeriod: 4,
+            room: "C202",
+            lecturer: "GV Y",
+          },
+        ],
+      }),
+    });
+
+    const res = makeRes();
+    await getClassmates(
+      {
+        query: { semester: "HK1 2024-2025", classCode: "ie224.p11.cncl" },
+        user: { _id: viewerId },
+      },
+      res,
+    );
+
+    assert.equal(res.statusCode, 200);
+    // Blocked friend must never even be queried
+    assert.equal(capturedUserQuery._id.$in.includes(blockedFriendId), false);
+    assert.equal(res.body.exactClassFriends.length, 2);
+    assert.equal(res.body.sameCourseFriends.length, 1);
+
+    const summaryMatch = res.body.exactClassFriends.find((f) => f._id === summaryFriendId);
+    const fullMatch = res.body.exactClassFriends.find((f) => f._id === fullFriendId);
+    assert.ok(summaryMatch);
+    assert.equal(summaryMatch.room, "");
+    assert.equal(summaryMatch.lecturer, "");
+
+    assert.ok(fullMatch);
+    assert.equal(fullMatch.room, "B3.12");
+    assert.equal(fullMatch.lecturer, "Nguyễn Văn A");
+
+    assert.equal(res.body.sameCourseFriends[0]._id, sameCourseFriendId);
+    assert.equal(res.body.sameCourseFriends[0].room, "");
+    assert.equal(res.body.sameCourseFriends[0].lecturer, "");
+  } finally {
+    Friend.find = origFriendFind;
+    Block.find = origBlockFind;
+    User.find = origUserFind;
+    ScheduleEntry.find = origEntryFind;
+  }
+});
+
+test("getFreeSlots handles unscheduled/private exclusions, week cancel/makeup overrides, and group membership", async () => {
+  const makeRes = () => ({
+    statusCode: 200,
+    body: null,
+    status(c) {
+      this.statusCode = c;
+      return this;
+    },
+    json(b) {
+      this.body = b;
+      return this;
+    },
+  });
+
+  const viewerId = "507f1f77bcf86cd799439011";
+  const scheduledFriendId = "507f1f77bcf86cd799439012";
+  const unscheduledFriendId = "507f1f77bcf86cd799439013";
+  const privateFriendId = "507f1f77bcf86cd799439014";
+  const strangerId = "507f1f77bcf86cd799439015";
+  const groupConvId = "507f1f77bcf86cd799439099";
+
+  const origFriendFind = Friend.find;
+  const origBlockFind = Block.find;
+  const origUserFind = User.find;
+  const origEntryFind = ScheduleEntry.find;
+  const origOverrideFind = ScheduleOverride.find;
+  const origConvFindById = Conversation.findById;
+
+  let mockEntries = [];
+  let mockOverrides = [];
+  let mockConv = null;
+
+  try {
+    Friend.find = () => ({
+      select: () => ({
+        lean: async () => [
+          { userA: viewerId, userB: scheduledFriendId },
+          { userA: viewerId, userB: unscheduledFriendId },
+          { userA: viewerId, userB: privateFriendId },
+        ],
+      }),
+    });
+    Block.find = () => ({
+      select: () => ({
+        lean: async () => [],
+      }),
+    });
+    User.find = (query) => {
+      const requested = new Set((query._id?.$in || []).map(String));
+      const users = [
+        { _id: scheduledFriendId, fullName: "Bạn Đã Nhập", avatarUrl: "s.png", scheduleVisibility: "friends_summary" },
+        { _id: unscheduledFriendId, fullName: "Bạn Chưa Nhập", avatarUrl: "u.png", scheduleVisibility: "friends_summary" },
+        { _id: privateFriendId, fullName: "Bạn Riêng Tư", avatarUrl: null, scheduleVisibility: "private" },
+      ].filter((u) => requested.has(u._id) && u.scheduleVisibility !== "private");
+      return {
+        select: () => ({
+          lean: async () => users,
+        }),
+      };
+    };
+    ScheduleEntry.find = () => ({
+      select: () => ({
+        lean: async () => mockEntries,
+      }),
+    });
+    ScheduleOverride.find = () => ({
+      select: () => ({
+        lean: async () => mockOverrides,
+      }),
+    });
+    Conversation.findById = () => ({
+      select: () => ({
+        lean: async () => mockConv,
+      }),
+    });
+
+    // 1. Semester mode: unscheduledFriend goes to skippedNoScheduleUsers, private + stranger counted in skippedPrivateOrNonFriendCount
+    mockEntries = [
+      {
+        userId: viewerId,
+        semester: "HK1 2024-2025",
+        classCode: "IE224.P11",
+        dayOfWeek: 2,
+        startPeriod: 1,
+        endPeriod: 3,
+        startDate: "2024-09-02",
+        endDate: "2024-12-02",
+        intervalWeeks: 1,
+      },
+      {
+        userId: scheduledFriendId,
+        semester: "HK1 2024-2025",
+        classCode: "SE104.P11",
+        dayOfWeek: 2,
+        startPeriod: 3,
+        endPeriod: 4,
+        startDate: "2024-09-02",
+        endDate: "2024-12-02",
+        intervalWeeks: 1,
+      },
+    ];
+    mockOverrides = [];
+
+    const resSem = makeRes();
+    await getFreeSlots(
+      {
+        query: {
+          semester: "HK1 2024-2025",
+          friendIds: `${scheduledFriendId},${unscheduledFriendId},${privateFriendId},${strangerId}`,
+        },
+        user: { _id: viewerId, fullName: "Viewer", avatarUrl: "v.png" },
+      },
+      resSem,
+    );
+
+    assert.equal(resSem.statusCode, 200);
+    assert.equal(resSem.body.weekStart, null);
+    assert.equal(resSem.body.skippedPrivateOrNonFriendCount, 2); // privateFriend + stranger
+    assert.deepEqual(
+      resSem.body.skippedNoScheduleUsers.map((u) => u._id),
+      [unscheduledFriendId],
+    );
+    assert.deepEqual(
+      resSem.body.participants.map((p) => p._id),
+      [viewerId, scheduledFriendId],
+    );
+    // Monday P1: viewer busy -> freeCount 1/2; Monday P3: both busy -> freeCount 0/2; Monday P5: allFree
+    assert.deepEqual(resSem.body.grid[2][1], {
+      freeCount: 1,
+      totalCount: 2,
+      allFree: false,
+      busyUserIds: [viewerId],
+    });
+    assert.deepEqual(resSem.body.grid[2][3], {
+      freeCount: 0,
+      totalCount: 2,
+      allFree: false,
+      busyUserIds: [viewerId, scheduledFriendId],
+    });
+    assert.deepEqual(resSem.body.grid[2][5], {
+      freeCount: 2,
+      totalCount: 2,
+      allFree: true,
+      busyUserIds: [],
+    });
+
+    // 2. Week mode: biweekly off-week is free, cancel frees slot (except overlapping non-cancelled class), makeup marks busy
+    mockEntries = [
+      {
+        userId: viewerId,
+        semester: "HK1 2024-2025",
+        classCode: "IE224.P11",
+        dayOfWeek: 3, // Tuesday 2024-09-10
+        startPeriod: 6,
+        endPeriod: 8,
+        startDate: "2024-09-03",
+        endDate: "2024-12-03",
+        intervalWeeks: 1,
+      },
+      {
+        userId: viewerId,
+        semester: "HK1 2024-2025",
+        classCode: "OVERLAP.P11",
+        dayOfWeek: 3, // Overlaps period 8 on same Tuesday
+        startPeriod: 8,
+        endPeriod: 8,
+        startDate: "2024-09-03",
+        endDate: "2024-12-03",
+        intervalWeeks: 1,
+      },
+      {
+        userId: scheduledFriendId,
+        semester: "HK1 2024-2025",
+        classCode: "LAB.P11",
+        dayOfWeek: 3, // Biweekly starting 2024-09-03 -> OFF on 2024-09-10
+        startPeriod: 1,
+        endPeriod: 3,
+        startDate: "2024-09-03",
+        endDate: "2024-12-03",
+        intervalWeeks: 2,
+      },
+    ];
+    mockOverrides = [
+      {
+        userId: viewerId,
+        semester: "HK1 2024-2025",
+        classCode: "IE224.P11",
+        type: "cancel",
+        date: "2024-09-10",
+        dayOfWeek: 3,
+        startPeriod: 6,
+        endPeriod: 8,
+      },
+      {
+        userId: scheduledFriendId,
+        semester: "HK1 2024-2025",
+        classCode: "LAB.P11",
+        type: "makeup",
+        date: "2024-09-12", // Thursday (dayOfWeek 5)
+        dayOfWeek: 5,
+        startPeriod: 9,
+        endPeriod: 10,
+      },
+    ];
+
+    const resWeek = makeRes();
+    await getFreeSlots(
+      {
+        query: {
+          semester: "HK1 2024-2025",
+          weekStart: "2024-09-09", // Monday
+          friendIds: scheduledFriendId,
+        },
+        user: { _id: viewerId, fullName: "Viewer", avatarUrl: null },
+      },
+      resWeek,
+    );
+
+    assert.equal(resWeek.statusCode, 200);
+    assert.equal(resWeek.body.weekStart, "2024-09-09");
+    // Biweekly LAB.P11 is OFF on Tuesday 2024-09-10 -> period 1 allFree
+    assert.equal(resWeek.body.grid[3][1].allFree, true);
+    // IE224.P11 cancelled on Tuesday -> period 6 & 7 freed!
+    assert.equal(resWeek.body.grid[3][6].allFree, true);
+    assert.equal(resWeek.body.grid[3][7].allFree, true);
+    // Period 8 STILL busy for viewer because OVERLAP.P11 was not cancelled!
+    assert.equal(resWeek.body.grid[3][8].allFree, false);
+    assert.deepEqual(resWeek.body.grid[3][8].busyUserIds, [viewerId]);
+    // Makeup on Thursday 2024-09-12 periods 9-10 marks scheduledFriendId busy
+    assert.equal(resWeek.body.grid[5][9].allFree, false);
+    assert.deepEqual(resWeek.body.grid[5][9].busyUserIds, [scheduledFriendId]);
+    assert.deepEqual(resWeek.body.grid[5][10].busyUserIds, [scheduledFriendId]);
+    assert.equal(resWeek.body.grid[5][11].allFree, true);
+
+    // 3. Group conversation authorization: 404 when missing, 403 when non-member
+    mockConv = null;
+    const resNotFound = makeRes();
+    await getFreeSlots(
+      {
+        query: { semester: "HK1 2024-2025", conversationId: groupConvId },
+        user: { _id: viewerId },
+      },
+      resNotFound,
+    );
+    assert.equal(resNotFound.statusCode, 404);
+
+    mockConv = {
+      _id: groupConvId,
+      type: "group",
+      participants: [{ userId: scheduledFriendId }],
+    };
+    const resForbidden = makeRes();
+    await getFreeSlots(
+      {
+        query: { semester: "HK1 2024-2025", conversationId: groupConvId },
+        user: { _id: viewerId },
+      },
+      resForbidden,
+    );
+    assert.equal(resForbidden.statusCode, 403);
+
+    // Valid group conversation filters to verified non-blocked non-private scheduled friends
+    mockConv = {
+      _id: groupConvId,
+      type: "group",
+      participants: [
+        { userId: viewerId },
+        { userId: scheduledFriendId },
+        { userId: unscheduledFriendId },
+        { userId: privateFriendId },
+        { userId: strangerId },
+      ],
+    };
+    const resGroupOk = makeRes();
+    await getFreeSlots(
+      {
+        query: { semester: "HK1 2024-2025", conversationId: groupConvId },
+        user: { _id: viewerId, fullName: "Viewer", avatarUrl: null },
+      },
+      resGroupOk,
+    );
+    assert.equal(resGroupOk.statusCode, 200);
+    assert.equal(resGroupOk.body.skippedPrivateOrNonFriendCount, 2);
+    assert.deepEqual(
+      resGroupOk.body.skippedNoScheduleUsers.map((u) => u._id),
+      [unscheduledFriendId],
+    );
+    assert.deepEqual(
+      resGroupOk.body.participants.map((p) => p._id),
+      [viewerId, scheduledFriendId],
+    );
+  } finally {
+    Friend.find = origFriendFind;
+    Block.find = origBlockFind;
+    User.find = origUserFind;
+    ScheduleEntry.find = origEntryFind;
+    ScheduleOverride.find = origOverrideFind;
+    Conversation.findById = origConvFindById;
+  }
+});
+
+test("importSchedule validates caps before write and executes merge bulkWrite / replace cleanly", async () => {
+  const makeRes = () => ({
+    statusCode: 200,
+    body: null,
+    status(c) {
+      this.statusCode = c;
+      return this;
+    },
+    json(b) {
+      this.body = b;
+      return this;
+    },
+  });
+
+  const viewerId = "507f1f77bcf86cd799439011";
+  const user = { _id: viewerId };
+
+  const origDistinct = ScheduleEntry.distinct;
+  const origFind = ScheduleEntry.find;
+  const origBulkWrite = ScheduleEntry.bulkWrite;
+  const origDeleteMany = ScheduleEntry.deleteMany;
+  const origInsertMany = ScheduleEntry.insertMany;
+
+  let capturedBulkOps = null;
+  let bulkCalled = false;
+  let deletedFilter = null;
+  let insertedDocs = null;
+  let mockSemesters = [];
+  let mockExistingEntries = [];
+
+  try {
+    ScheduleEntry.distinct = async () => mockSemesters;
+    ScheduleEntry.find = () => ({
+      select: () => ({
+        lean: async () => mockExistingEntries,
+      }),
+      sort: () => ({
+        lean: async () => mockExistingEntries,
+      }),
+    });
+    ScheduleEntry.bulkWrite = async (ops) => {
+      bulkCalled = true;
+      capturedBulkOps = ops;
+      return { ok: 1 };
+    };
+    ScheduleEntry.deleteMany = async (filter) => {
+      deletedFilter = filter;
+      return { deletedCount: 1 };
+    };
+    ScheduleEntry.insertMany = async (docs) => {
+      insertedDocs = docs;
+      return docs;
+    };
+
+    const sampleEntry = (i, extra = {}) => ({
+      courseCode: `IT${String(i).padStart(3, "0")}`,
+      classCode: `IT${String(i).padStart(3, "0")}.P11`,
+      courseName: `Môn ${i}`,
+      dayOfWeek: 2,
+      startPeriod: 1,
+      endPeriod: 3,
+      ...extra,
+    });
+
+    // 1. Rejects > 100 entries with 400 before any DB write
+    const tooMany = Array.from({ length: 101 }, (_, i) => sampleEntry(i));
+    const resTooMany = makeRes();
+    await importSchedule(
+      { body: { semester: "HK1 2024-2025", mode: "merge", entries: tooMany }, user },
+      resTooMany,
+    );
+    assert.equal(resTooMany.statusCode, 400);
+    assert.equal(bulkCalled, false);
+
+    // 2. Rejects > 20 distinct semesters before DB write
+    mockSemesters = Array.from({ length: 20 }, (_, i) => `HK1 ${2000 + i}-${2001 + i}`);
+    const resTooManySems = makeRes();
+    await importSchedule(
+      { body: { semester: "HK1 2024-2025", mode: "merge", entries: [sampleEntry(1)] }, user },
+      resTooManySems,
+    );
+    assert.equal(resTooManySems.statusCode, 400);
+    assert.equal(bulkCalled, false);
+
+    // 3. Rejects merge when post-merge total exceeds 100 entries in semester
+    mockSemesters = ["HK1 2024-2025"];
+    mockExistingEntries = Array.from({ length: 99 }, (_, i) => ({
+      externalUid: `uid-${i}`,
+      classCode: `CS${i}.P11`,
+      dayOfWeek: 2,
+      startPeriod: 1,
+      endPeriod: 2,
+    }));
+    const resMergeOverflow = makeRes();
+    await importSchedule(
+      {
+        body: {
+          semester: "HK1 2024-2025",
+          mode: "merge",
+          entries: [sampleEntry(1, { externalUid: "new-1" }), sampleEntry(2, { externalUid: "new-2" })],
+        },
+        user,
+      },
+      resMergeOverflow,
+    );
+    assert.equal(resMergeOverflow.statusCode, 400);
+    assert.equal(bulkCalled, false);
+
+    // 4. Merge mode builds idempotent upsert ops by externalUid (when present) and composite key (when absent)
+    mockSemesters = [];
+    mockExistingEntries = [];
+    const resMerge = makeRes();
+    await importSchedule(
+      {
+        body: {
+          semester: "HK1 2024-2025",
+          mode: "merge",
+          source: "ics",
+          entries: [
+            sampleEntry(1, { externalUid: "uit-ie224@uit.edu.vn" }),
+            sampleEntry(2, { externalUid: null }),
+          ],
+        },
+        user,
+      },
+      resMerge,
+    );
+    assert.equal(resMerge.statusCode, 200);
+    assert.equal(resMerge.body.importedCount, 2);
+    assert.deepEqual(resMerge.body.semesters, ["HK1 2024-2025"]);
+    assert.equal(capturedBulkOps.length, 2);
+    assert.deepEqual(capturedBulkOps[0].updateOne.filter, {
+      userId: viewerId,
+      semester: "HK1 2024-2025",
+      externalUid: "uit-ie224@uit.edu.vn",
+    });
+    assert.equal(capturedBulkOps[0].updateOne.upsert, true);
+    assert.deepEqual(capturedBulkOps[1].updateOne.filter, {
+      userId: viewerId,
+      semester: "HK1 2024-2025",
+      classCode: "IT002.P11",
+      dayOfWeek: 2,
+      startPeriod: 1,
+      endPeriod: 3,
+    });
+    assert.equal(capturedBulkOps[1].updateOne.upsert, true);
+
+    // 5. Replace mode deletes existing entries in (userId, semester) and inserts new ones
+    const resReplace = makeRes();
+    await importSchedule(
+      {
+        body: {
+          semester: "HK1 2024-2025",
+          mode: "replace",
+          source: "csv",
+          entries: [sampleEntry(3)],
+        },
+        user,
+      },
+      resReplace,
+    );
+    assert.equal(resReplace.statusCode, 200);
+    assert.deepEqual(deletedFilter, { userId: viewerId, semester: "HK1 2024-2025" });
+    assert.equal(insertedDocs.length, 1);
+    assert.equal(insertedDocs[0].source, "csv");
+  } finally {
+    ScheduleEntry.distinct = origDistinct;
+    ScheduleEntry.find = origFind;
+    ScheduleEntry.bulkWrite = origBulkWrite;
+    ScheduleEntry.deleteMany = origDeleteMany;
+    ScheduleEntry.insertMany = origInsertMany;
+  }
+});
+
+test("getSchedule, entry CRUD, visibility update, and parseScheduleUpload work and enforce ownership", async () => {
+  const makeRes = () => ({
+    statusCode: 200,
+    body: null,
+    status(c) {
+      this.statusCode = c;
+      return this;
+    },
+    json(b) {
+      this.body = b;
+      return this;
+    },
+  });
+
+  const viewerId = "507f1f77bcf86cd799439011";
+  const entryId = "507f1f77bcf86cd799439055";
+  const user = { _id: viewerId, scheduleVisibility: "friends_full" };
+
+  const origDistinct = ScheduleEntry.distinct;
+  const origCount = ScheduleEntry.countDocuments;
+  const origCreate = ScheduleEntry.create;
+  const origEntryFind = ScheduleEntry.find;
+  const origOverrideFind = ScheduleOverride.find;
+  const origUpdate = ScheduleEntry.findOneAndUpdate;
+  const origDelete = ScheduleEntry.findOneAndDelete;
+  const origUserUpdate = User.findByIdAndUpdate;
+
+  let mockCount = 0;
+  let mockUpdatedEntry = null;
+  let mockDeletedEntry = null;
+
+  try {
+    ScheduleEntry.distinct = async () => ["HK1 2024-2025", "HK3 2024-2025", "HK1 2025-2026", "HK2 2024-2025"];
+    ScheduleEntry.countDocuments = async () => mockCount;
+    ScheduleEntry.create = async (doc) => ({ _id: entryId, ...doc });
+    ScheduleEntry.find = () => ({
+      sort: () => ({
+        lean: async () => [{ _id: entryId, classCode: "IE224.P11" }],
+      }),
+    });
+    ScheduleOverride.find = () => ({
+      sort: () => ({
+        lean: async () => [],
+      }),
+    });
+    ScheduleEntry.findOneAndUpdate = () => ({
+      lean: async () => mockUpdatedEntry,
+    });
+    ScheduleEntry.findOneAndDelete = async () => mockDeletedEntry;
+    User.findByIdAndUpdate = async () => ({ _id: viewerId });
+
+    // getSchedule sorts semesters descending (academic year desc, HK3 > HK2 > HK1)
+    const rGet = makeRes();
+    await getSchedule({ query: {}, user }, rGet);
+    assert.equal(rGet.statusCode, 200);
+    assert.deepEqual(rGet.body.semesters, [
+      "HK1 2025-2026",
+      "HK3 2024-2025",
+      "HK2 2024-2025",
+      "HK1 2024-2025",
+    ]);
+    assert.equal(rGet.body.activeSemester, "HK1 2025-2026");
+    assert.deepEqual(rGet.body.pendingNotices, []);
+    assert.deepEqual(rGet.body.myPendingProposals, []);
+    assert.deepEqual(rGet.body.pendingApprovals, []);
+    assert.equal(rGet.body.scheduleVisibility, "friends_full");
+
+    // createScheduleEntry creates manual entry (201) and enforces 100-entry semester cap (400)
+    const rCreate = makeRes();
+    await createScheduleEntry(
+      {
+        body: {
+          semester: "HK1 2024-2025",
+          classCode: "ie224.p11",
+          courseName: "PTTK",
+          dayOfWeek: 3,
+          startPeriod: 6,
+          endPeriod: 9,
+        },
+        user,
+      },
+      rCreate,
+    );
+    assert.equal(rCreate.statusCode, 201);
+    assert.equal(rCreate.body.entry.source, "manual");
+    assert.equal(rCreate.body.entry.courseCode, "IE224");
+    assert.equal(rCreate.body.entry.classCode, "IE224.P11");
+
+    mockCount = 100;
+    const rCreateCap = makeRes();
+    await createScheduleEntry(
+      {
+        body: {
+          semester: "HK1 2024-2025",
+          classCode: "IE224.P12",
+          courseName: "PTTK",
+          dayOfWeek: 4,
+          startPeriod: 1,
+          endPeriod: 3,
+        },
+        user,
+      },
+      rCreateCap,
+    );
+    assert.equal(rCreateCap.statusCode, 400);
+
+    // updateScheduleEntry & deleteScheduleEntry return 404 when missing/not owned, 200 when owned
+    const rUpd404 = makeRes();
+    await updateScheduleEntry(
+      {
+        params: { entryId },
+        body: {
+          classCode: "IE224.P11",
+          courseName: "PTTK",
+          dayOfWeek: 3,
+          startPeriod: 6,
+          endPeriod: 9,
+        },
+        user,
+      },
+      rUpd404,
+    );
+    assert.equal(rUpd404.statusCode, 404);
+
+    mockUpdatedEntry = { _id: entryId, classCode: "IE224.P11", room: "B3.12" };
+    const rUpd200 = makeRes();
+    await updateScheduleEntry(
+      {
+        params: { entryId },
+        body: {
+          classCode: "IE224.P11",
+          courseName: "PTTK",
+          dayOfWeek: 3,
+          startPeriod: 6,
+          endPeriod: 9,
+          room: "B3.12",
+        },
+        user,
+      },
+      rUpd200,
+    );
+    assert.equal(rUpd200.statusCode, 200);
+    assert.equal(rUpd200.body.entry.room, "B3.12");
+
+    const rDel404 = makeRes();
+    await deleteScheduleEntry({ params: { entryId }, user }, rDel404);
+    assert.equal(rDel404.statusCode, 404);
+
+    mockDeletedEntry = { _id: entryId };
+    const rDel200 = makeRes();
+    await deleteScheduleEntry({ params: { entryId }, user }, rDel200);
+    assert.equal(rDel200.statusCode, 200);
+    assert.deepEqual(rDel200.body, { deletedId: entryId });
+
+    // updateScheduleVisibility returns 200
+    const rVis = makeRes();
+    await updateScheduleVisibility({ body: { scheduleVisibility: "private" }, user }, rVis);
+    assert.equal(rVis.statusCode, 200);
+    assert.deepEqual(rVis.body, { scheduleVisibility: "private" });
+
+    // parseScheduleUpload parses valid csv and returns 400 on legacy .xls
+    const csvBuf = Buffer.from("classCode,courseName,dayOfWeek,periods\nIE224.P11,PTTK,3,6-9\n", "utf8");
+    const rParse = makeRes();
+    await parseScheduleUpload(
+      { file: { buffer: csvBuf, originalname: "TKB_HK1_2024-2025.csv" }, user },
+      rParse,
+    );
+    assert.equal(rParse.statusCode, 200);
+    assert.equal(rParse.body.source, "csv");
+    assert.equal(rParse.body.detectedSemester, "HK1 2024-2025");
+    assert.equal(rParse.body.entries.length, 1);
+
+    const ole2Buf = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+    const rParseXls = makeRes();
+    await parseScheduleUpload(
+      { file: { buffer: ole2Buf, originalname: "TKB.xls" }, user },
+      rParseXls,
+    );
+    assert.equal(rParseXls.statusCode, 400);
+  } finally {
+    ScheduleEntry.distinct = origDistinct;
+    ScheduleEntry.countDocuments = origCount;
+    ScheduleEntry.create = origCreate;
+    ScheduleEntry.find = origEntryFind;
+    ScheduleOverride.find = origOverrideFind;
+    ScheduleEntry.findOneAndUpdate = origUpdate;
+    ScheduleEntry.findOneAndDelete = origDelete;
+    User.findByIdAndUpdate = origUserUpdate;
+  }
 });
