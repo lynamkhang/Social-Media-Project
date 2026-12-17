@@ -2405,6 +2405,8 @@ test("importSchedule validates caps before write and executes merge bulkWrite / 
       semester: "HK1 2024-2025",
       externalUid: "uit-ie224@uit.edu.vn",
     });
+    assert.equal(capturedBulkOps[0].updateOne.update.$set.externalUid, "uit-ie224@uit.edu.vn");
+    assert.equal(capturedBulkOps[0].updateOne.update.$setOnInsert, undefined);
     assert.equal(capturedBulkOps[0].updateOne.upsert, true);
     assert.deepEqual(capturedBulkOps[1].updateOne.filter, {
       userId: viewerId,
@@ -2414,6 +2416,8 @@ test("importSchedule validates caps before write and executes merge bulkWrite / 
       startPeriod: 1,
       endPeriod: 3,
     });
+    assert.equal("externalUid" in capturedBulkOps[1].updateOne.update.$set, false);
+    assert.deepEqual(capturedBulkOps[1].updateOne.update.$setOnInsert, { externalUid: null });
     assert.equal(capturedBulkOps[1].updateOne.upsert, true);
 
     // 5. Replace mode deletes existing entries in (userId, semester) and inserts new ones

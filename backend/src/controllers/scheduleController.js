@@ -324,8 +324,9 @@ export const importSchedule = async (req, res) => {
     }
 
     const ops = validated.map((item) => {
-      const filter = item.externalUid
-        ? { userId, semester, externalUid: item.externalUid }
+      const { externalUid, ...fields } = item;
+      const filter = externalUid
+        ? { userId, semester, externalUid }
         : {
             userId,
             semester,
@@ -334,17 +335,22 @@ export const importSchedule = async (req, res) => {
             startPeriod: item.startPeriod,
             endPeriod: item.endPeriod,
           };
+      const $set = {
+        ...fields,
+        userId,
+        semester,
+        source: resolvedSource,
+      };
+      if (externalUid) {
+        $set.externalUid = externalUid;
+      }
+      const update = externalUid
+        ? { $set }
+        : { $set, $setOnInsert: { externalUid: null } };
       return {
         updateOne: {
           filter,
-          update: {
-            $set: {
-              ...item,
-              userId,
-              semester,
-              source: resolvedSource,
-            },
-          },
+          update,
           upsert: true,
         },
       };

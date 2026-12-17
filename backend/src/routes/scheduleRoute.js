@@ -24,7 +24,6 @@ const scheduleUpload = multer({
 });
 
 const parseImportRateLimit = createRateLimit(20, 15 * 60 * 1000);
-const scheduleMutationRateLimit = createRateLimit(60, 15 * 60 * 1000);
 
 router.get("/", getSchedule);
 router.post(
@@ -34,10 +33,10 @@ router.post(
   parseScheduleUpload,
 );
 router.post("/import", parseImportRateLimit, importSchedule);
-router.post("/entries", scheduleMutationRateLimit, createScheduleEntry);
-router.put("/entries/:entryId", scheduleMutationRateLimit, updateScheduleEntry);
-router.delete("/entries/:entryId", scheduleMutationRateLimit, deleteScheduleEntry);
-router.patch("/visibility", scheduleMutationRateLimit, updateScheduleVisibility);
+router.post("/entries", createScheduleEntry);
+router.put("/entries/:entryId", updateScheduleEntry);
+router.delete("/entries/:entryId", deleteScheduleEntry);
+router.patch("/visibility", updateScheduleVisibility);
 router.get("/classmates", getClassmates);
 router.get("/free-slots", getFreeSlots);
 
