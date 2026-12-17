@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import zlib from "node:zlib";
 import mongoose from "mongoose";
 import { isValidObjectIdString, toPair } from "./utils/friendHelper.js";
 import { buildCursor, escapeRegex, parseCursorFilter } from "./utils/pagination.js";
@@ -51,6 +52,20 @@ import {
   rankFeedPosts,
   scorePost,
 } from "./utils/feedRanker.js";
+import {
+  UIT_PERIODS,
+  CANONICAL_SEMESTER_RE,
+  MAX_PARSED_ROWS,
+  MAX_XLSX_XML_BYTES,
+  isValidSemester,
+  isValidDateStr,
+  getDayOfWeekFromDate,
+  addDaysToDateStr,
+  daysBetween,
+  isEntryActiveOnDate,
+  detectSemesterFromInput,
+  parseScheduleFile,
+} from "./utils/scheduleParser.js";
 import Post from "./models/Post.js";
 import PostLike from "./models/PostLike.js";
 import Friend from "./models/Friend.js";
@@ -1007,4 +1022,373 @@ test("getPosts ranks candidate pool, paginates with r: cursor, hands off to chro
     Post.find = origPostFind;
     PostLike.find = origPostLikeFind;
   }
+});
+
+test("scheduleParser validates UIT utilities and parses .ics, .csv, .xlsx with security guards", () => {
+  // 1. Constants & period schedule
+  assert.equal(UIT_PERIODS.length, 11);
+  assert.equal(Object.isFrozen(UIT_PERIODS), true);
+  assert.deepEqual(UIT_PERIODS[0], { period: 1, start: "07:30", end: "08:15" });
+  assert.deepEqual(UIT_PERIODS[3], { period: 4, start: "10:00", end: "10:45" });
+  assert.deepEqual(UIT_PERIODS[5], { period: 6, start: "13:00", end: "13:45" });
+  assert.deepEqual(UIT_PERIODS[8], { period: 9, start: "15:30", end: "16:15" });
+  assert.deepEqual(UIT_PERIODS[10], { period: 11, start: "17:00", end: "17:45" });
+  assert.equal(CANONICAL_SEMESTER_RE.test("HK1 2024-2025"), true);
+  assert.equal(MAX_PARSED_ROWS, 200);
+  assert.equal(MAX_XLSX_XML_BYTES, 10 * 1024 * 1024);
+
+  // 2. Semester & strict calendar date helpers
+  assert.equal(isValidSemester("HK1 2024-2025"), true);
+  assert.equal(isValidSemester("HK2 2025-2026"), true);
+  assert.equal(isValidSemester("HK3 2024-2025"), true);
+  assert.equal(isValidSemester("HK1 2024-2026"), false);
+  assert.equal(isValidSemester("HK4 2024-2025"), false);
+  assert.equal(isValidSemester("Học kỳ 1"), false);
+  assert.equal(isValidSemester(null), false);
+
+  assert.equal(isValidDateStr("2024-02-29"), true);
+  assert.equal(isValidDateStr("2025-02-29"), false);
+  assert.equal(isValidDateStr("2024-02-31"), false);
+  assert.equal(isValidDateStr("2024-04-31"), false);
+  assert.equal(isValidDateStr("2024-09-03"), true);
+  assert.equal(isValidDateStr("2024-9-3"), false);
+  assert.equal(isValidDateStr(null), false);
+
+  assert.equal(getDayOfWeekFromDate("2024-09-02"), 2); // Monday = Thứ 2
+  assert.equal(getDayOfWeekFromDate("2024-09-03"), 3); // Tuesday = Thứ 3
+  assert.equal(getDayOfWeekFromDate("2024-09-07"), 7); // Saturday = Thứ 7
+  assert.equal(getDayOfWeekFromDate("2024-09-08"), 8); // Sunday = Chủ nhật
+
+  assert.equal(addDaysToDateStr("2024-02-28", 1), "2024-02-29");
+  assert.equal(addDaysToDateStr("2024-12-31", 1), "2025-01-01");
+  assert.equal(addDaysToDateStr("2024-09-08", -6), "2024-09-02");
+  assert.equal(daysBetween("2024-09-02", "2024-09-16"), 14);
+  assert.equal(daysBetween("2024-09-02", "2024-09-09"), 7);
+  assert.equal(daysBetween("2024-09-16", "2024-09-02"), -14);
+
+  // 3. detectSemesterFromInput
+  assert.equal(detectSemesterFromInput("TKB_HK1_2024-2025.ics", null), "HK1 2024-2025");
+  assert.equal(detectSemesterFromInput("HK2 2025-2026.csv", "2024-09-03"), "HK2 2025-2026");
+  assert.equal(detectSemesterFromInput("schedule.csv", "2024-09-03"), "HK1 2024-2025");
+  assert.equal(detectSemesterFromInput("schedule.csv", "2025-01-10"), "HK1 2024-2025");
+  assert.equal(detectSemesterFromInput("schedule.csv", "2025-02-17"), "HK2 2024-2025");
+  assert.equal(detectSemesterFromInput("schedule.csv", "2025-07-05"), "HK3 2024-2025");
+  assert.equal(isValidSemester(detectSemesterFromInput("unknown.csv", null)), true);
+
+  // 4. isEntryActiveOnDate (weekly, date bounds, biweekly INTERVAL=2)
+  const biweeklyEntry = {
+    dayOfWeek: 3,
+    startDate: "2024-09-03",
+    endDate: "2024-10-01",
+    intervalWeeks: 2,
+  };
+  assert.equal(isEntryActiveOnDate(biweeklyEntry, "2024-09-03"), true);  // week 0
+  assert.equal(isEntryActiveOnDate(biweeklyEntry, "2024-09-10"), false); // week 1 (off)
+  assert.equal(isEntryActiveOnDate(biweeklyEntry, "2024-09-17"), true);  // week 2 (on)
+  assert.equal(isEntryActiveOnDate(biweeklyEntry, "2024-09-18"), false); // wrong day
+  assert.equal(isEntryActiveOnDate(biweeklyEntry, "2024-08-20"), false); // before startDate
+  assert.equal(isEntryActiveOnDate(biweeklyEntry, "2024-10-15"), false); // after endDate
+
+  const undatedWeekly = { dayOfWeek: 2, startDate: null, endDate: null, intervalWeeks: 1 };
+  assert.equal(isEntryActiveOnDate(undatedWeekly, "2024-09-02"), true);
+  assert.equal(isEntryActiveOnDate(undatedWeekly, "2024-09-03"), false);
+
+  // 5. Real UIT Portal .ics (BOM, folded line, empty LOCATION, missing GV, Sunday Tiết 11-11, INTERVAL=2, SUMMARY/DTSTART fallback)
+  const icsText =
+    "\uFEFFBEGIN:VCALENDAR\r\n" +
+    "VERSION:2.0\r\n" +
+    "PRODID:-//UIT Portal//Lich giang day//VI\r\n" +
+    "BEGIN:VEVENT\r\n" +
+    "UID:uit-ie224-p11@uit.edu.vn\r\n" +
+    "DTSTART:20240903T130000\r\n" +
+    "DTEND:20240903T161500\r\n" +
+    "RRULE:FREQ=WEEKLY;INTERVAL=2;UNTIL=20241207T235959\r\n" +
+    "SUMMARY:Phân tích thiết kế hướng đối tượng (IE224.P11.CNCL)\r\n" +
+    "LOCATION:B3.12\\, Khu A\r\n" +
+    "DESCRIPTION:Mã lớp: IE224.P11.CNCL\\nMôn: IE224 - Phân tích thiết kế\r\n" +
+    "  hướng đối tượng\\nTiết 6-9\\nGV: Nguyễn Văn A\\; ThS\r\n" +
+    "BEGIN:VALARM\r\n" +
+    "ACTION:DISPLAY\r\n" +
+    "DESCRIPTION:Nhắc lịch học\r\n" +
+    "END:VALARM\r\n" +
+    "END:VEVENT\r\n" +
+    "BEGIN:VEVENT\r\n" +
+    "UID:uit-ie309-p11@uit.edu.vn\r\n" +
+    "DTSTART:20240908T170000\r\n" +
+    "DTEND:20240908T174500\r\n" +
+    "RRULE:FREQ=WEEKLY;UNTIL=20241208T235959\r\n" +
+    "SUMMARY:Thực tập doanh nghiệp (IE309.P11.CNCL)\r\n" +
+    "LOCATION:\r\n" +
+    "DESCRIPTION:Mã lớp: IE309.P11.CNCL\\nMôn: IE309 - Thực tập doanh nghiệp\\nTiết 11-11\r\n" +
+    "END:VEVENT\r\n" +
+    "BEGIN:VEVENT\r\n" +
+    "UID:uit-it001-fallback@uit.edu.vn\r\n" +
+    "DTSTART:20240904T073000\r\n" +
+    "DTEND:20240904T094500\r\n" +
+    "SUMMARY:Nhập môn lập trình (IT001.P12)\r\n" +
+    "LOCATION:C101\r\n" +
+    "DESCRIPTION:Lịch học bổ sung\r\n" +
+    "END:VEVENT\r\n" +
+    "END:VCALENDAR\r\n";
+
+  const icsParsed = parseScheduleFile(Buffer.from(icsText, "utf8"), "TKB_HK1_2024-2025.ics");
+  assert.equal(icsParsed.source, "ics");
+  assert.equal(icsParsed.detectedSemester, "HK1 2024-2025");
+  assert.deepEqual(icsParsed.errors, []);
+  assert.equal(icsParsed.entries.length, 3);
+  assert.deepEqual(icsParsed.entries[0], {
+    courseCode: "IE224",
+    classCode: "IE224.P11.CNCL",
+    courseName: "Phân tích thiết kế hướng đối tượng",
+    dayOfWeek: 3,
+    startPeriod: 6,
+    endPeriod: 9,
+    room: "B3.12, Khu A",
+    lecturer: "Nguyễn Văn A; ThS",
+    startDate: "2024-09-03",
+    endDate: "2024-12-07",
+    intervalWeeks: 2,
+    externalUid: "uit-ie224-p11@uit.edu.vn",
+  });
+  assert.deepEqual(icsParsed.entries[1], {
+    courseCode: "IE309",
+    classCode: "IE309.P11.CNCL",
+    courseName: "Thực tập doanh nghiệp",
+    dayOfWeek: 8,
+    startPeriod: 11,
+    endPeriod: 11,
+    room: "",
+    lecturer: "",
+    startDate: "2024-09-08",
+    endDate: "2024-12-08",
+    intervalWeeks: 1,
+    externalUid: "uit-ie309-p11@uit.edu.vn",
+  });
+  assert.deepEqual(icsParsed.entries[2], {
+    courseCode: "IT001",
+    classCode: "IT001.P12",
+    courseName: "Nhập môn lập trình",
+    dayOfWeek: 4,
+    startPeriod: 1,
+    endPeriod: 3,
+    room: "C101",
+    lecturer: "",
+    startDate: "2024-09-04",
+    endDate: "2024-09-04",
+    intervalWeeks: 1,
+    externalUid: "uit-it001-fallback@uit.edu.vn",
+  });
+
+  // 6. Semicolon UTF-8 BOM Vietnamese .csv (concatenated 123 / 6789 periods, DD/MM/YYYY, quoted fields)
+  const csvText =
+    "\uFEFFMã lớp;Tên môn học;Thứ;Tiết;Phòng;Giảng viên;Ngày BĐ;Ngày KT;Cách tuần\r\n" +
+    'IT002.P11.CNCL;"Lập trình; ""OOP""";Thứ 2;123;B4.02;Trần Thị B;02/09/2024;02/12/2024;1\r\n' +
+    "NT106.P12;Lập trình mạng;CN;6789;E5.1;;08-09-2024;08-12-2024;2\r\n" +
+    "SS004.P11;Kỹ năng nghề nghiệp;Thu;1,2,3;A101;;;;\r\n";
+
+  const csvParsed = parseScheduleFile(Buffer.from(csvText, "utf8"), "lich_hoc.csv");
+  assert.equal(csvParsed.source, "csv");
+  assert.equal(csvParsed.detectedSemester, "HK1 2024-2025");
+  assert.deepEqual(csvParsed.errors, []);
+  assert.equal(csvParsed.entries.length, 3);
+  assert.deepEqual(csvParsed.entries[0], {
+    courseCode: "IT002",
+    classCode: "IT002.P11.CNCL",
+    courseName: 'Lập trình; "OOP"',
+    dayOfWeek: 2,
+    startPeriod: 1,
+    endPeriod: 3,
+    room: "B4.02",
+    lecturer: "Trần Thị B",
+    startDate: "2024-09-02",
+    endDate: "2024-12-02",
+    intervalWeeks: 1,
+    externalUid: null,
+  });
+  assert.equal(csvParsed.entries[1].dayOfWeek, 8);
+  assert.equal(csvParsed.entries[1].startPeriod, 6);
+  assert.equal(csvParsed.entries[1].endPeriod, 9);
+  assert.equal(csvParsed.entries[1].startDate, "2024-09-08");
+  assert.equal(csvParsed.entries[1].endDate, "2024-12-08");
+  assert.equal(csvParsed.entries[1].intervalWeeks, 2);
+  assert.equal(csvParsed.entries[2].dayOfWeek, 5);
+  assert.equal(csvParsed.entries[2].startPeriod, 1);
+  assert.equal(csvParsed.entries[2].endPeriod, 3);
+  assert.equal(csvParsed.entries[2].startDate, null);
+
+  // 7. Minimal real .xlsx built with zlib.deflateRawSync (workbook + rels + sharedStrings + inlineStr + sparse cells + Excel serial dates)
+  const buildZip = (files) => {
+    const localParts = [];
+    const cdParts = [];
+    let offset = 0;
+
+    for (const { name, content, method = 8 } of files) {
+      const nameBuf = Buffer.from(name, "utf8");
+      const rawBuf = Buffer.isBuffer(content) ? content : Buffer.from(content, "utf8");
+      const compBuf = method === 8 ? zlib.deflateRawSync(rawBuf) : rawBuf;
+      const crc = zlib.crc32(rawBuf);
+
+      const local = Buffer.alloc(30);
+      local.writeUInt32LE(0x04034b50, 0);
+      local.writeUInt16LE(20, 4);
+      local.writeUInt16LE(method, 8);
+      local.writeUInt32LE(crc, 14);
+      local.writeUInt32LE(compBuf.length, 18);
+      local.writeUInt32LE(rawBuf.length, 22);
+      local.writeUInt16LE(nameBuf.length, 26);
+
+      const cd = Buffer.alloc(46);
+      cd.writeUInt32LE(0x02014b50, 0);
+      cd.writeUInt16LE(20, 4);
+      cd.writeUInt16LE(20, 6);
+      cd.writeUInt16LE(method, 10);
+      cd.writeUInt32LE(crc, 16);
+      cd.writeUInt32LE(compBuf.length, 20);
+      cd.writeUInt32LE(rawBuf.length, 24);
+      cd.writeUInt16LE(nameBuf.length, 28);
+      cd.writeUInt32LE(offset, 42);
+
+      localParts.push(local, nameBuf, compBuf);
+      cdParts.push(cd, nameBuf);
+      offset += local.length + nameBuf.length + compBuf.length;
+    }
+
+    const cdBuf = Buffer.concat(cdParts);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(files.length, 8);
+    eocd.writeUInt16LE(files.length, 10);
+    eocd.writeUInt32LE(cdBuf.length, 12);
+    eocd.writeUInt32LE(offset, 16);
+
+    return Buffer.concat([...localParts, cdBuf, eocd]);
+  };
+
+  const workbookXml =
+    '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' +
+    'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+    '<sheets><sheet name="TKB" sheetId="1" r:id="rId1"/></sheets></workbook>';
+  const relsXml =
+    '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>';
+  const sharedStringsXml =
+    '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    "<si><t>Mã lớp</t></si>" +
+    "<si><t>Tên môn</t></si>" +
+    "<si><t>Thứ</t></si>" +
+    "<si><t>Tiết</t></si>" +
+    "<si><t>Phòng</t></si>" +
+    "<si><t>Ngày BĐ</t></si>" +
+    "<si><t>Ngày KT</t></si>" +
+    "<si><t>SE104.P11</t></si>" +
+    "<si><r><t>Nhập môn </t></r><r><t>CNPM &amp; Agile</t></r></si>" +
+    "</sst>";
+  const sheetXml =
+    '<?xml version="1.0" encoding="UTF-8"?>' +
+    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' +
+    '<row r="1">' +
+    '<c r="A1" t="s"><v>0</v></c>' +
+    '<c r="B1" t="s"><v>1</v></c>' +
+    '<c r="C1" t="s"><v>2</v></c>' +
+    '<c r="D1" t="s"><v>3</v></c>' +
+    '<c r="E1" t="s"><v>4</v></c>' +
+    '<c r="F1" t="s"><v>5</v></c>' +
+    '<c r="G1" t="s"><v>6</v></c>' +
+    "</row>" +
+    '<row r="2"/>' +
+    '<row r="3">' +
+    '<c r="A3" t="s"><v>7</v></c>' +
+    '<c r="B3" t="s"><v>8</v></c>' +
+    '<c r="C3"><v>3</v></c>' +
+    '<c r="D3" t="inlineStr"><is><t>6-9</t></is></c>' +
+    '<c r="E3"/>' +
+    '<c r="F3"><v>45538</v></c>' +
+    '<c r="G3"><v>45633</v></c>' +
+    "</row>" +
+    "</sheetData></worksheet>";
+
+  const xlsxBuf = buildZip([
+    { name: "xl/workbook.xml", content: workbookXml, method: 0 },
+    { name: "xl/_rels/workbook.xml.rels", content: relsXml },
+    { name: "xl/sharedStrings.xml", content: sharedStringsXml },
+    { name: "xl/worksheets/sheet1.xml", content: sheetXml },
+  ]);
+
+  const xlsxParsed = parseScheduleFile(xlsxBuf, "tkb.xlsx");
+  assert.equal(xlsxParsed.source, "xlsx");
+  assert.equal(xlsxParsed.detectedSemester, "HK1 2024-2025");
+  assert.deepEqual(xlsxParsed.errors, []);
+  assert.equal(xlsxParsed.entries.length, 1);
+  assert.deepEqual(xlsxParsed.entries[0], {
+    courseCode: "SE104",
+    classCode: "SE104.P11",
+    courseName: "Nhập môn CNPM & Agile",
+    dayOfWeek: 3,
+    startPeriod: 6,
+    endPeriod: 9,
+    room: "",
+    lecturer: "",
+    startDate: "2024-09-03",
+    endDate: "2024-12-07",
+    intervalWeeks: 1,
+    externalUid: null,
+  });
+
+  // 8. Security & limit rejections (all status === 400)
+  const ole2Buf = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+  const expectedXlsMsg =
+    "File .xls cũ chưa được hỗ trợ. Vui lòng lưu lại thành .xlsx/.csv hoặc xuất .ics từ UIT Portal.";
+  assert.throws(
+    () => parseScheduleFile(ole2Buf, "TKB.xls"),
+    (err) => err.status === 400 && err.message === expectedXlsMsg,
+  );
+  assert.throws(
+    () => parseScheduleFile(ole2Buf, "renamed_legacy.xlsx"),
+    (err) => err.status === 400 && err.message === expectedXlsMsg,
+  );
+
+  assert.throws(
+    () => parseScheduleFile(Buffer.from("hello"), "tkb.pdf"),
+    (err) => err.status === 400,
+  );
+
+  assert.throws(
+    () => parseScheduleFile(Buffer.from("not-a-zip"), "corrupt.xlsx"),
+    (err) => err.status === 400,
+  );
+
+  // Zip-bomb: single entry > MAX_XLSX_XML_BYTES and cumulative multi-entry > MAX_XLSX_XML_BYTES
+  const bombSheet = Buffer.alloc(MAX_XLSX_XML_BYTES + 4096, 0x20);
+  const bombXlsx = buildZip([
+    { name: "xl/worksheets/sheet1.xml", content: bombSheet, method: 8 },
+  ]);
+  assert.throws(
+    () => parseScheduleFile(bombXlsx, "bomb.xlsx"),
+    (err) => err.status === 400,
+  );
+  const halfPlusBuf = Buffer.alloc(Math.floor(MAX_XLSX_XML_BYTES / 2) + 4096, 0x20);
+  const cumulativeBombXlsx = buildZip([
+    { name: "xl/sharedStrings.xml", content: halfPlusBuf, method: 8 },
+    { name: "xl/worksheets/sheet1.xml", content: halfPlusBuf, method: 8 },
+  ]);
+  assert.throws(
+    () => parseScheduleFile(cumulativeBombXlsx, "cumulative_bomb.xlsx"),
+    (err) => err.status === 400,
+  );
+
+  // > 200 parsed entries rejection
+  const manyRowsCsv = [
+    "classCode,courseName,dayOfWeek,periods",
+    ...Array.from(
+      { length: MAX_PARSED_ROWS + 1 },
+      (_, i) => `CS${i}.P11,Mon ${i},2,1-3`,
+    ),
+  ].join("\n");
+  assert.throws(
+    () => parseScheduleFile(Buffer.from(manyRowsCsv, "utf8"), "too_many.csv"),
+    (err) => err.status === 400,
+  );
 });
