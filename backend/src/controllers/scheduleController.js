@@ -29,9 +29,21 @@ const VALID_VISIBILITIES = new Set(["friends_summary", "friends_full", "private"
 const VALID_SOURCES = new Set(["ics", "csv", "xlsx", "manual"]);
 const VALID_IMPORT_MODES = new Set(["merge", "replace"]);
 const VALID_OVERRIDE_TYPES = new Set(["cancel", "makeup"]);
+const MAX_LECTURERS = 20;
 const USER_BRIEF_FIELDS = "username fullName avatarUrl";
 
 const isValidPeriod = (p) => Number.isInteger(p) && p >= 1 && p <= 11;
+
+const stripLecturerTitle = (value) =>
+  typeof value === "string"
+    ? value
+        .trim()
+        .replace(
+          /^(?:(?:P?GS|TS|ThS|KS|CN|GV|Dr|Prof|Thầy|Cô)(?:\.?\s*:\s*|\.\s*|\s+))+/i,
+          "",
+        )
+        .trim()
+    : "";
 
 const normalizeName = (value) =>
   typeof value === "string"
@@ -1095,22 +1107,44 @@ export const searchLecturers = async (req, res) => {
     semester = rawSemester;
   }
 
-  const blockedIds = await getBlockedUserIdsBidirectional(userId);
-  const userFilter = { role: "lecturer" };
-  if (blockedIds.length > 0) {
-    userFilter._id = { $nin: blockedIds };
-  }
-  if (trimmedQ) {
-    const regex = new RegExp(escapeRegex(trimmedQ), "i");
-    userFilter.$or = [{ fullName: regex }, { username: regex }];
-  }
+  const semFilter = semester ? { semester } : {};
+  const [blockedIds, viewerEntries, classEntryUserIds] = await Promise.all([
+    getBlockedUserIdsBidirectional(userId),
+    classCode
+      ? ScheduleEntry.find({ userId, classCode, ...semFilter })
+          .select("lecturer")
+          .lean()
+      : Promise.resolve([]),
+    classCode
+      ? ScheduleEntry.distinct("userId", { classCode, ...semFilter })
+      : Promise.resolve([]),
+  ]);
 
-  const users = await User.find(userFilter)
-    .select(`_id ${USER_BRIEF_FIELDS}`)
-    .limit(20)
-    .lean();
+  const blockedSet = new Set(blockedIds.map(String));
+  const qOr = trimmedQ
+    ? [
+        { fullName: new RegExp(escapeRegex(trimmedQ), "i") },
+        { username: new RegExp(escapeRegex(trimmedQ), "i") },
+      ]
+    : null;
 
-  if (!classCode || users.length === 0) {
+  const buildBaseFilter = (extraExcludeIds = []) => {
+    const excludeIds = [...new Set([...blockedIds, ...extraExcludeIds])];
+    const filter = { role: "lecturer" };
+    if (excludeIds.length > 0) {
+      filter._id = { $nin: excludeIds };
+    }
+    if (qOr) {
+      filter.$or = qOr;
+    }
+    return filter;
+  };
+
+  if (!classCode) {
+    const users = await User.find(buildBaseFilter())
+      .select(`_id ${USER_BRIEF_FIELDS}`)
+      .limit(MAX_LECTURERS)
+      .lean();
     return res.status(200).json({
       lecturers: users.map((u) => ({
         _id: u._id,
@@ -1122,41 +1156,77 @@ export const searchLecturers = async (req, res) => {
     });
   }
 
-  const semFilter = semester ? { semester } : {};
-  const [viewerEntries, teachingLecturerIds] = await Promise.all([
-    ScheduleEntry.find({ userId, classCode, ...semFilter })
-      .select("lecturer")
-      .lean(),
-    ScheduleEntry.distinct("userId", {
-      userId: { $in: users.map((u) => u._id) },
-      classCode,
-      ...semFilter,
-    }),
-  ]);
+  const teachingIds = [...new Set(classEntryUserIds.map(String))].filter(
+    (id) => !blockedSet.has(id),
+  );
+  const teachingSet = new Set(teachingIds);
 
-  const teachingSet = new Set(teachingLecturerIds.map(String));
+  const strippedNames = [
+    ...new Set(
+      viewerEntries
+        .map((e) => stripLecturerTitle(e.lecturer))
+        .filter((name) => name.length >= 2),
+    ),
+  ];
   const viewerLecturerNames = viewerEntries
     .map((e) => normalizeName(e.lecturer))
     .filter((name) => name.length >= 2);
 
-  const lecturers = users
-    .map((u) => {
-      const normFull = normalizeName(u.fullName);
-      const nameMatched =
-        normFull.length >= 2 &&
-        viewerLecturerNames.some(
-          (entryName) =>
-            entryName.includes(normFull) || normFull.includes(entryName),
-        );
-      return {
-        _id: u._id,
-        username: u.username,
-        fullName: u.fullName,
-        avatarUrl: u.avatarUrl ?? null,
-        matchesClass: teachingSet.has(u._id.toString()) || nameMatched,
-      };
+  const matchOr = [];
+  if (teachingIds.length > 0) {
+    matchOr.push({ _id: { $in: teachingIds } });
+  }
+  for (const name of strippedNames) {
+    matchOr.push({ fullName: new RegExp(escapeRegex(name), "i") });
+  }
+
+  let matchedUsers = [];
+  if (matchOr.length > 0) {
+    matchedUsers = await User.find({
+      $and: [buildBaseFilter(), { $or: matchOr }],
     })
-    .sort((a, b) => Number(b.matchesClass) - Number(a.matchesClass));
+      .select(`_id ${USER_BRIEF_FIELDS}`)
+      .limit(MAX_LECTURERS)
+      .lean();
+  }
+
+  const remaining = MAX_LECTURERS - matchedUsers.length;
+  const otherUsers =
+    remaining > 0
+      ? await User.find(
+          buildBaseFilter(matchedUsers.map((u) => u._id.toString())),
+        )
+          .select(`_id ${USER_BRIEF_FIELDS}`)
+          .limit(remaining)
+          .lean()
+      : [];
+
+  const isNameMatched = (fullName) => {
+    const normFull = normalizeName(fullName);
+    return (
+      normFull.length >= 2 &&
+      viewerLecturerNames.some(
+        (entryName) =>
+          entryName.includes(normFull) || normFull.includes(entryName),
+      )
+    );
+  };
+
+  const formatLecturer = (u, forceMatched = false) => ({
+    _id: u._id,
+    username: u.username,
+    fullName: u.fullName,
+    avatarUrl: u.avatarUrl ?? null,
+    matchesClass:
+      forceMatched ||
+      teachingSet.has(u._id.toString()) ||
+      isNameMatched(u.fullName),
+  });
+
+  const lecturers = [
+    ...matchedUsers.map((u) => formatLecturer(u, true)),
+    ...otherUsers.map((u) => formatLecturer(u, false)),
+  ].sort((a, b) => Number(b.matchesClass) - Number(a.matchesClass));
 
   return res.status(200).json({ lecturers });
 };
@@ -1376,17 +1446,18 @@ export const createScheduleNotice = async (req, res) => {
   }
 
   const cancelDow = cancelDate ? getDayOfWeekFromDate(cancelDate) : null;
-  const matchedEntry =
-    (cancelDow && studentEntries.find((e) => e.dayOfWeek === cancelDow)) ||
-    studentEntries[0];
+  const matchedByDow = cancelDow
+    ? studentEntries.find((e) => e.dayOfWeek === cancelDow)
+    : null;
+  const courseEntry = matchedByDow || studentEntries[0];
 
   const resolvedCourseCode =
-    courseCode || matchedEntry.courseCode || classCode.split(".")[0].slice(0, 20);
+    courseCode || courseEntry.courseCode || classCode.split(".")[0].slice(0, 20);
   const resolvedCourseName =
-    courseName || matchedEntry.courseName || classCode;
-  if (cancelDate && cancelStartPeriod === null) {
-    cancelStartPeriod = matchedEntry.startPeriod ?? null;
-    cancelEndPeriod = matchedEntry.endPeriod ?? null;
+    courseName || courseEntry.courseName || classCode;
+  if (cancelDate && cancelStartPeriod === null && matchedByDow) {
+    cancelStartPeriod = matchedByDow.startPeriod ?? null;
+    cancelEndPeriod = matchedByDow.endPeriod ?? null;
   }
 
   const notice = await ScheduleNotice.create({
@@ -1497,14 +1568,20 @@ export const rejectScheduleNotice = async (req, res) => {
     { $set: { status: "declined", read: true } },
   );
 
-  const preview = `${notice.classCode}: Giảng viên đã từ chối đề xuất${reviewNote ? ` (${reviewNote})` : ""}`;
+  const preview =
+    `${notice.classCode}: Giảng viên đã từ chối đề xuất${reviewNote ? ` (${reviewNote})` : ""}`.slice(
+      0,
+      140,
+    );
   await notifyUser({
     recipientId: notice.authorId,
     actor: req.user,
     type: "schedule_notice_reviewed",
     scheduleNoticeId: notice._id,
     preview,
-  }).catch(() => {});
+  }).catch((err) => {
+    console.error("Failed to notify schedule notice rejection:", err);
+  });
 
   return res.status(200).json({ notice });
 };

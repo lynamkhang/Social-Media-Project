@@ -2869,6 +2869,27 @@ test("student createScheduleNotice enforces approval gate, pre-DB validation, an
     assert.equal(createdNotifications[0].status, "pending");
     assert.equal(createdNotifications[0].scheduleNoticeId.toString(), noticeId);
 
+    // 3b. Student createScheduleNotice with cancelDate on a DIFFERENT weekday leaves cancelStartPeriod/cancelEndPeriod null
+    const rDiffWeekday = makeRes();
+    await createScheduleNotice(
+      {
+        body: {
+          semester: "HK1 2024-2025",
+          classCode: "ie224.p11.cncl",
+          lecturerId,
+          cancelDate: "2024-10-17", // Thursday (dayOfWeek 5) != Tuesday (dayOfWeek 3)
+          reason: "Nghỉ đột xuất",
+        },
+        user: studentUser,
+      },
+      rDiffWeekday,
+    );
+    assert.equal(rDiffWeekday.statusCode, 201);
+    assert.equal(rDiffWeekday.body.notice.courseCode, "IE224");
+    assert.equal(rDiffWeekday.body.notice.courseName, "PTTK hướng đối tượng");
+    assert.equal(rDiffWeekday.body.notice.cancelStartPeriod, null);
+    assert.equal(rDiffWeekday.body.notice.cancelEndPeriod, null);
+
     // 4. applyScheduleNotice MUST reject pending_approval notice with 403
     ScheduleNotice.findById = () => ({
       lean: async () => savedNotice,
@@ -3079,23 +3100,25 @@ test("lecturer approve/reject notices enforce atomic 409, privacy-preserving fan
     createdPosts.length = 0;
     notifUpdates.length = 0;
 
+    const longReviewNote = "Lớp vẫn học bình thường theo lịch chính thức. " + "A".repeat(140);
     const rReject = makeRes();
     await rejectScheduleNotice(
       {
         params: { noticeId: rejectNoticeId },
-        body: { reviewNote: "Lớp vẫn học bình thường" },
+        body: { reviewNote: longReviewNote },
         user: lecturerUser,
       },
       rReject,
     );
     assert.equal(rReject.statusCode, 200);
     assert.equal(rReject.body.notice.status, "rejected");
-    assert.equal(rReject.body.notice.reviewNote, "Lớp vẫn học bình thường");
+    assert.equal(rReject.body.notice.reviewNote, longReviewNote);
     assert.equal(createdPosts.length, 0);
     assert.equal(notifUpdates[0].update.$set.status, "declined");
     assert.equal(createdNotifications.length, 1);
     assert.equal(createdNotifications[0].recipientId.toString(), authorStudentId);
     assert.equal(createdNotifications[0].type, "schedule_notice_reviewed");
+    assert.equal(createdNotifications[0].preview.length, 140);
 
     // Second reject returns 409
     const rRejectAgain = makeRes();
@@ -3277,23 +3300,53 @@ test("applyScheduleNotice, dismiss, personal overrides, searchLecturers, and get
     assert.equal(rDel200.statusCode, 200);
     assert.deepEqual(rDel200.body, { deletedId: overrideId });
 
-    // 4. searchLecturers excludes blocked, prioritizes matchesClass
+    // 4. searchLecturers excludes blocked and prioritizes class-matched lecturers BEFORE filling up to 20
+    const teachingLecturerId = "507f1f77bcf86cd799439399";
+    const fillerLecturers = Array.from({ length: 22 }, (_, i) => ({
+      _id: `507f1f77bcf86cd799438${String(i).padStart(3, "0")}`,
+      username: `gv_filler_${i}`,
+      fullName: `Giảng Viên Filler ${i}`,
+      avatarUrl: null,
+      role: "lecturer",
+    }));
+    const lecturerPool = [
+      ...fillerLecturers, // 22 non-matching lecturers placed BEFORE the matching ones
+      { _id: lecturerAId, username: "gv_a", fullName: "Lê Văn Khác", avatarUrl: null, role: "lecturer" },
+      { _id: lecturerBId, username: "gv_b", fullName: "Nguyễn Văn Trùng", avatarUrl: "b.png", role: "lecturer" },
+      { _id: teachingLecturerId, username: "gv_teach", fullName: "Phạm Thị Dạy", avatarUrl: null, role: "lecturer" },
+      { _id: blockedLecturerId, username: "gv_block", fullName: "Nguyễn Văn Bị Chặn", avatarUrl: null, role: "lecturer" },
+    ];
+
+    const matchesQuery = (doc, q) => {
+      if (!q) return true;
+      if (q.$and && !q.$and.every((sub) => matchesQuery(doc, sub))) return false;
+      if (q.$or && !q.$or.some((sub) => matchesQuery(doc, sub))) return false;
+      for (const [key, cond] of Object.entries(q)) {
+        if (key === "$and" || key === "$or") continue;
+        const val = doc[key];
+        if (cond instanceof RegExp) {
+          if (typeof val !== "string" || !cond.test(val)) return false;
+        } else if (cond && typeof cond === "object") {
+          if (cond.$in && !cond.$in.map(String).includes(String(val))) return false;
+          if (cond.$nin && cond.$nin.map(String).includes(String(val))) return false;
+        } else if (val !== cond) {
+          return false;
+        }
+      }
+      return true;
+    };
+
     Block.find = () => ({
       select: () => ({
         lean: async () => [{ blockerId: studentId, blockedId: blockedLecturerId }],
       }),
     });
     User.find = (query) => {
-      const blocked = new Set((query._id?.$nin || []).map(String));
-      const all = [
-        { _id: lecturerAId, username: "gv_a", fullName: "Lê Văn Khác", avatarUrl: null },
-        { _id: lecturerBId, username: "gv_b", fullName: "Nguyễn Văn Trùng", avatarUrl: "b.png" },
-        { _id: blockedLecturerId, username: "gv_block", fullName: "Nguyễn Văn Bị Chặn", avatarUrl: null },
-      ].filter((u) => !blocked.has(u._id));
+      const filtered = lecturerPool.filter((u) => matchesQuery(u, query));
       return {
         select: () => ({
-          limit: () => ({
-            lean: async () => all,
+          limit: (n) => ({
+            lean: async () => filtered.slice(0, n),
           }),
         }),
       };
@@ -3303,11 +3356,32 @@ test("applyScheduleNotice, dismiss, personal overrides, searchLecturers, and get
         lean: async () => [{ lecturer: "TS. Nguyễn Văn Trùng" }],
       }),
     });
-    ScheduleEntry.distinct = async () => [];
+    ScheduleEntry.distinct = async () => [teachingLecturerId, blockedLecturerId];
 
+    // 4a. With empty q and 22 filler lecturers ahead of the class's lecturers, matched lecturers still come first (capped at 20)
+    const rSearchAll = makeRes();
+    await searchLecturers(
+      { query: { classCode: "IE224.P11.CNCL" }, user: studentUser },
+      rSearchAll,
+    );
+    assert.equal(rSearchAll.statusCode, 200);
+    assert.equal(rSearchAll.body.lecturers.length, 20);
+    assert.deepEqual(
+      rSearchAll.body.lecturers.slice(0, 2).map((l) => l._id).sort(),
+      [lecturerBId, teachingLecturerId].sort(),
+    );
+    assert.equal(rSearchAll.body.lecturers[0].matchesClass, true);
+    assert.equal(rSearchAll.body.lecturers[1].matchesClass, true);
+    assert.equal(rSearchAll.body.lecturers[2].matchesClass, false);
+    assert.equal(
+      rSearchAll.body.lecturers.some((l) => l._id === blockedLecturerId),
+      false,
+    );
+
+    // 4b. With q filter + classCode, blocked lecturer excluded and matched lecturer sorted first
     const rSearch = makeRes();
     await searchLecturers(
-      { query: { q: "van", classCode: "IE224.P11.CNCL" }, user: studentUser },
+      { query: { q: "Văn", classCode: "IE224.P11.CNCL" }, user: studentUser },
       rSearch,
     );
     assert.equal(rSearch.statusCode, 200);
