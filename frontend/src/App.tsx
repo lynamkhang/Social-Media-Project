@@ -16,6 +16,7 @@ const ChatPage = lazy(() => import("./pages/ChatPage"));
 const Profile = lazy(() => import("./pages/Profile"));
 const PostDetailPage = lazy(() => import("./pages/PostDetailPage"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
+const SchedulePage = lazy(() => import("./pages/SchedulePage"));
 const NotFoundPage = lazy(() => import("./pages/NotFoundPage"));
 
 function App() {
@@ -66,6 +67,7 @@ function App() {
                 <Route path="/" element={<HomePage />} />
                 <Route path="/friends" element={<FriendPage />} />
                 <Route path="/chat" element={<ChatPage />} />
+                <Route path="/schedule" element={<SchedulePage />} />
                 <Route path="/profile" element={<Profile />} />
                 <Route path="/profile/:identifier" element={<Profile />} />
                 <Route path="/posts/:postId" element={<PostDetailPage />} />

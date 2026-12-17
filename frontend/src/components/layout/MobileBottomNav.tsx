@@ -1,5 +1,5 @@
 import { Link, useLocation } from "react-router";
-import { House, MessageCircle, User, Users } from "lucide-react";
+import { CalendarDays, House, MessageCircle, User, Users } from "lucide-react";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useChatStore } from "@/stores/useChatStore";
 import { useFriendStore } from "@/stores/useFriendStore";
@@ -38,6 +38,13 @@ export function MobileBottomNav() {
       active: pathname.startsWith("/chat"),
     },
     {
+      to: "/schedule",
+      label: "Lịch học",
+      icon: CalendarDays,
+      badge: 0,
+      active: pathname.startsWith("/schedule"),
+    },
+    {
       to: "/profile",
       label: "Hồ sơ",
       icon: User,
@@ -51,7 +58,7 @@ export function MobileBottomNav() {
       aria-label="Điều hướng di động"
       className="md:hidden fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
     >
-      <div className="grid h-14 grid-cols-4">
+      <div className="grid h-14 grid-cols-5">
         {items.map(({ to, label, icon: Icon, badge, active }) => (
           <Link
             key={to}
