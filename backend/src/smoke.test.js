@@ -1391,4 +1391,53 @@ test("scheduleParser validates UIT utilities and parses .ics, .csv, .xlsx with s
     () => parseScheduleFile(Buffer.from(manyRowsCsv, "utf8"), "too_many.csv"),
     (err) => err.status === 400,
   );
+
+  // 9. Missing required CSV headers fail fast & malformed multi-row / multi-VEVENT inputs stay bounded
+  const unrelatedCsv =
+    "foo,bar,baz\n" + "1,2,3\n".repeat(100);
+  const unrelatedParsed = parseScheduleFile(
+    Buffer.from(unrelatedCsv, "utf8"),
+    "unrelated.csv",
+  );
+  assert.deepEqual(unrelatedParsed.entries, []);
+  assert.equal(unrelatedParsed.errors.length, 1);
+  assert.match(unrelatedParsed.errors[0], /Thiếu cột bắt buộc/);
+
+  const hugeInvalidCsv =
+    "classCode,courseName,dayOfWeek,periods\n" +
+    "BAD,Test,invalid,invalid\n".repeat(MAX_PARSED_ROWS + 300);
+  assert.throws(
+    () => parseScheduleFile(Buffer.from(hugeInvalidCsv, "utf8"), "bad_many.csv"),
+    (err) => err.status === 400,
+  );
+
+  const boundedInvalidCsv =
+    "classCode,courseName,dayOfWeek,periods\n" +
+    "BAD,Test,invalid,invalid\n".repeat(80);
+  const boundedCsvParsed = parseScheduleFile(
+    Buffer.from(boundedInvalidCsv, "utf8"),
+    "bad_80.csv",
+  );
+  assert.deepEqual(boundedCsvParsed.entries, []);
+  assert.equal(boundedCsvParsed.errors.length, 51);
+
+  const hugeEmptyVeventsIcs =
+    "BEGIN:VCALENDAR\r\n" +
+    "BEGIN:VEVENT\r\nEND:VEVENT\r\n".repeat(MAX_PARSED_ROWS + 300) +
+    "END:VCALENDAR\r\n";
+  assert.throws(
+    () => parseScheduleFile(Buffer.from(hugeEmptyVeventsIcs, "utf8"), "bad_many.ics"),
+    (err) => err.status === 400,
+  );
+
+  const boundedEmptyVeventsIcs =
+    "BEGIN:VCALENDAR\r\n" +
+    "BEGIN:VEVENT\r\nEND:VEVENT\r\n".repeat(80) +
+    "END:VCALENDAR\r\n";
+  const boundedIcsParsed = parseScheduleFile(
+    Buffer.from(boundedEmptyVeventsIcs, "utf8"),
+    "bad_80.ics",
+  );
+  assert.deepEqual(boundedIcsParsed.entries, []);
+  assert.equal(boundedIcsParsed.errors.length, 51);
 });

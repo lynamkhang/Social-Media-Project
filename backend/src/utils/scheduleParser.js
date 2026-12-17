@@ -21,8 +21,18 @@ export const MAX_XLSX_XML_BYTES = 10 * 1024 * 1024;
 const DATE_STR_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MS_PER_DAY = 86_400_000;
 const EXCEL_EPOCH_UTC_MS = Date.UTC(1899, 11, 30);
+const MAX_PARSE_MESSAGES = 50;
+const MAX_RAW_TABULAR_ROWS = MAX_PARSED_ROWS + 2; // header + MAX_PARSED_ROWS + 1 overflow sentinel
 const LEGACY_XLS_MESSAGE =
   "File .xls cũ chưa được hỗ trợ. Vui lòng lưu lại thành .xlsx/.csv hoặc xuất .ics từ UIT Portal.";
+
+const pushBounded = (list, message, label) => {
+  if (list.length < MAX_PARSE_MESSAGES) {
+    list.push(message);
+  } else if (list.length === MAX_PARSE_MESSAGES) {
+    list.push(`Và còn thêm ${label} khác (đã rút gọn tối đa ${MAX_PARSE_MESSAGES}).`);
+  }
+};
 
 const PERIOD_MINUTES = UIT_PERIODS.map((p) => {
   const [sh, sm] = p.start.split(":").map(Number);
@@ -334,6 +344,25 @@ const mapTabularRows = (rows) => {
     }
   }
 
+  const missingCols = [];
+  if (colMap.classCode === undefined && colMap.courseCode === undefined) {
+    missingCols.push("Mã lớp/Mã môn");
+  }
+  if (colMap.dayOfWeek === undefined) {
+    missingCols.push("Thứ");
+  }
+  if (colMap.periods === undefined && colMap.startPeriod === undefined) {
+    missingCols.push("Tiết học");
+  }
+  if (missingCols.length > 0) {
+    errors.push(`Thiếu cột bắt buộc: ${missingCols.join(", ")}.`);
+    return { entries, warnings, errors };
+  }
+
+  if (nonEmpty.length - 1 > MAX_PARSED_ROWS) {
+    throw badRequest(`File vượt quá giới hạn tối đa ${MAX_PARSED_ROWS} lớp học.`);
+  }
+
   const cell = (row, field) => {
     const idx = colMap[field];
     return idx === undefined ? "" : String(row[idx] ?? "").trim();
@@ -352,13 +381,13 @@ const mapTabularRows = (rows) => {
       classCode = courseCode;
     }
     if (!classCode || !courseCode) {
-      errors.push(`Dòng ${rowNum}: thiếu mã lớp hoặc mã môn.`);
+      pushBounded(errors, `Dòng ${rowNum}: thiếu mã lớp hoặc mã môn.`, "lỗi");
       continue;
     }
 
     const dayOfWeek = parseDayOfWeek(cell(row, "dayOfWeek"));
     if (!dayOfWeek) {
-      errors.push(`Dòng ${rowNum} (${classCode}): thứ không hợp lệ.`);
+      pushBounded(errors, `Dòng ${rowNum} (${classCode}): thứ không hợp lệ.`, "lỗi");
       continue;
     }
 
@@ -368,37 +397,37 @@ const mapTabularRows = (rows) => {
       cell(row, "periods"),
     );
     if (!periods) {
-      errors.push(`Dòng ${rowNum} (${classCode}): tiết học không hợp lệ.`);
+      pushBounded(errors, `Dòng ${rowNum} (${classCode}): tiết học không hợp lệ.`, "lỗi");
       continue;
     }
 
     const startParsed = parseFlexibleDate(cell(row, "startDate"));
     if (!startParsed.ok) {
-      warnings.push(`Dòng ${rowNum} (${classCode}): ngày bắt đầu không hợp lệ, đã bỏ qua.`);
+      pushBounded(warnings, `Dòng ${rowNum} (${classCode}): ngày bắt đầu không hợp lệ, đã bỏ qua.`, "cảnh báo");
     }
     const endParsed = parseFlexibleDate(cell(row, "endDate"));
     if (!endParsed.ok) {
-      warnings.push(`Dòng ${rowNum} (${classCode}): ngày kết thúc không hợp lệ, đã bỏ qua.`);
+      pushBounded(warnings, `Dòng ${rowNum} (${classCode}): ngày kết thúc không hợp lệ, đã bỏ qua.`, "cảnh báo");
     }
 
     let startDate = startParsed.value;
     let endDate = endParsed.value;
     if (startDate && endDate && endDate < startDate) {
-      warnings.push(
+      pushBounded(
+        warnings,
         `Dòng ${rowNum} (${classCode}): ngày kết thúc sớm hơn ngày bắt đầu, đã bỏ qua ngày kết thúc.`,
+        "cảnh báo",
       );
       endDate = null;
     }
 
     const intervalParsed = parseIntervalWeeks(cell(row, "intervalWeeks"));
     if (!intervalParsed.ok) {
-      warnings.push(
+      pushBounded(
+        warnings,
         `Dòng ${rowNum} (${classCode}): giá trị cách tuần không hợp lệ, mặc định 1.`,
+        "cảnh báo",
       );
-    }
-
-    if (entries.length >= MAX_PARSED_ROWS) {
-      throw badRequest(`File vượt quá giới hạn tối đa ${MAX_PARSED_ROWS} lớp học.`);
     }
 
     entries.push({
@@ -449,12 +478,16 @@ const parseIcs = (buffer) => {
   const events = [];
   let current = null;
   let inAlarm = false;
+  let veventCount = 0;
 
   for (const line of lines) {
     const trimmed = line.trim();
     if (!trimmed) continue;
     const upper = trimmed.toUpperCase();
     if (upper === "BEGIN:VEVENT") {
+      if (++veventCount > MAX_PARSED_ROWS) {
+        throw badRequest(`File vượt quá giới hạn tối đa ${MAX_PARSED_ROWS} lớp học.`);
+      }
       current = {};
       inAlarm = false;
       continue;
@@ -495,7 +528,7 @@ const parseIcs = (buffer) => {
     const ev = events[i];
     const dtStart = parseIcsDateTime(ev.DTSTART);
     if (!dtStart) {
-      errors.push(`Sự kiện #${i + 1}: thiếu hoặc sai định dạng DTSTART.`);
+      pushBounded(errors, `Sự kiện #${i + 1}: thiếu hoặc sai định dạng DTSTART.`, "lỗi");
       continue;
     }
     const dtEnd = parseIcsDateTime(ev.DTEND);
@@ -529,7 +562,7 @@ const parseIcs = (buffer) => {
       classCode = courseCode;
     }
     if (!classCode || !courseCode) {
-      errors.push(`Sự kiện #${i + 1}: không xác định được mã lớp/mã môn.`);
+      pushBounded(errors, `Sự kiện #${i + 1}: không xác định được mã lớp/mã môn.`, "lỗi");
       continue;
     }
 
@@ -550,7 +583,7 @@ const parseIcs = (buffer) => {
             ? Math.max(startPeriod, findNearestPeriod(dtEnd.minutes, "endMin"))
             : startPeriod;
       } else {
-        errors.push(`Sự kiện #${i + 1} (${classCode}): không xác định được tiết học.`);
+        pushBounded(errors, `Sự kiện #${i + 1} (${classCode}): không xác định được tiết học.`, "lỗi");
         continue;
       }
     }
@@ -576,16 +609,14 @@ const parseIcs = (buffer) => {
         if (Number.isFinite(n) && n >= 2) {
           intervalWeeks = 2;
           if (n > 2) {
-            warnings.push(
+            pushBounded(
+              warnings,
               `Sự kiện ${classCode}: INTERVAL=${n} đã được chuẩn hóa về cách 2 tuần.`,
+              "cảnh báo",
             );
           }
         }
       }
-    }
-
-    if (entries.length >= MAX_PARSED_ROWS) {
-      throw badRequest(`File vượt quá giới hạn tối đa ${MAX_PARSED_ROWS} lớp học.`);
     }
 
     entries.push({
@@ -652,7 +683,10 @@ const parseCsvGrid = (text) => {
     } else if (ch === "\r" || ch === "\n") {
       if (ch === "\r" && clean[i + 1] === "\n") i++;
       row.push(field);
-      rows.push(row);
+      if (row.some((c) => c.trim() !== "")) {
+        rows.push(row);
+        if (rows.length >= MAX_RAW_TABULAR_ROWS) return rows;
+      }
       row = [];
       field = "";
     } else {
@@ -661,7 +695,9 @@ const parseCsvGrid = (text) => {
   }
   if (field !== "" || row.length > 0) {
     row.push(field);
-    rows.push(row);
+    if (row.some((c) => c.trim() !== "")) {
+      rows.push(row);
+    }
   }
   return rows;
 };
@@ -911,7 +947,10 @@ const parseSheetGrid = (sheetXml, sharedStrings) => {
       cells[colIdx] = value;
     }
 
-    if (cells.length > 0) rows.push(cells);
+    if (cells.some((c) => c.trim() !== "")) {
+      rows.push(cells);
+      if (rows.length >= MAX_RAW_TABULAR_ROWS) break;
+    }
   }
 
   return rows;
