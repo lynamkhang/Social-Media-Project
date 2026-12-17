@@ -34,7 +34,7 @@ const signAccessToken = (userId) =>
   });
 
 export const signUp = async (req, res) => {
-  const { username, email, password, fullName } = req.body ?? {};
+  const { username, email, password, fullName, role } = req.body ?? {};
 
   if (
     typeof username !== "string" ||
@@ -79,6 +79,14 @@ export const signUp = async (req, res) => {
     });
   }
 
+  let resolvedRole = "student";
+  if (role !== undefined && role !== "") {
+    if (typeof role !== "string" || (role !== "student" && role !== "lecturer")) {
+      return res.status(400).json({ message: "Vai trò tài khoản không hợp lệ" });
+    }
+    resolvedRole = role;
+  }
+
   const existingUser = await User.exists({
     $or: [{ email: normalizedEmail }, { username: normalizedUsername }],
   });
@@ -96,6 +104,7 @@ export const signUp = async (req, res) => {
     email: normalizedEmail,
     passwordHash,
     fullName: trimmedFullName,
+    role: resolvedRole,
   });
 
   return res.sendStatus(204);

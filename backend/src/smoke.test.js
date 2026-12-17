@@ -43,7 +43,7 @@ import {
   updateAvatar,
   updateProfile,
 } from "./controllers/userController.js";
-import { changePassword } from "./controllers/authController.js";
+import { changePassword, signUp } from "./controllers/authController.js";
 import { cancelFriendRequest } from "./controllers/friendController.js";
 import {
   FEED_RANK_CONFIG,
@@ -70,6 +70,11 @@ import Post from "./models/Post.js";
 import PostLike from "./models/PostLike.js";
 import Friend from "./models/Friend.js";
 import Block from "./models/Block.js";
+import User from "./models/User.js";
+import Notification, { NOTIFICATION_TYPES } from "./models/Notification.js";
+import ScheduleEntry from "./models/ScheduleEntry.js";
+import ScheduleNotice from "./models/ScheduleNotice.js";
+import ScheduleOverride from "./models/ScheduleOverride.js";
 
 test("isValidObjectIdString rejects 12-char strings and non-hex values", () => {
   assert.equal(isValidObjectIdString("507f1f77bcf86cd799439011"), true);
@@ -1440,4 +1445,179 @@ test("scheduleParser validates UIT utilities and parses .ics, .csv, .xlsx with s
   );
   assert.deepEqual(boundedIcsParsed.entries, []);
   assert.equal(boundedIcsParsed.errors.length, 51);
+});
+
+test("signUp rejects invalid role payloads with 400 before DB access", async () => {
+  const makeRes = () => ({
+    statusCode: 200,
+    body: null,
+    status(c) {
+      this.statusCode = c;
+      return this;
+    },
+    json(b) {
+      this.body = b;
+      return this;
+    },
+  });
+
+  const origUserExists = User.exists;
+  let dbCalled = false;
+  User.exists = async () => {
+    dbCalled = true;
+    return null;
+  };
+
+  try {
+    const baseBody = {
+      username: "uit_student",
+      email: "student@gm.uit.edu.vn",
+      password: "password123",
+      fullName: "UIT Student",
+    };
+
+    const rAdmin = makeRes();
+    await signUp({ body: { ...baseBody, role: "admin" } }, rAdmin);
+    assert.equal(rAdmin.statusCode, 400);
+    assert.equal(rAdmin.body?.message, "Vai trò tài khoản không hợp lệ");
+
+    const rNoSql = makeRes();
+    await signUp({ body: { ...baseBody, role: { $ne: "student" } } }, rNoSql);
+    assert.equal(rNoSql.statusCode, 400);
+    assert.equal(rNoSql.body?.message, "Vai trò tài khoản không hợp lệ");
+
+    const rNull = makeRes();
+    await signUp({ body: { ...baseBody, role: null } }, rNull);
+    assert.equal(rNull.statusCode, 400);
+
+    assert.equal(dbCalled, false);
+  } finally {
+    User.exists = origUserExists;
+  }
+});
+
+test("formatNotification includes scheduleNoticeId when present and null when absent", () => {
+  const actorId = new mongoose.Types.ObjectId();
+  const noticeId = new mongoose.Types.ObjectId();
+  const baseDoc = {
+    _id: "n2",
+    type: "schedule_change",
+    actorId,
+    preview: "IE224.P11.CNCL nghỉ học",
+    status: "pending",
+    read: false,
+    createdAt: "2026-12-15T00:00:00Z",
+  };
+
+  const withNotice = formatNotification({ ...baseDoc, scheduleNoticeId: noticeId });
+  assert.equal(withNotice.scheduleNoticeId, noticeId);
+
+  const withoutNotice = formatNotification(baseDoc);
+  assert.equal(withoutNotice.scheduleNoticeId, null);
+});
+
+test("Schedule models and User/Notification/Post updates validate valid docs and reject invalid fields", () => {
+  const uid = new mongoose.Types.ObjectId();
+  const lid = new mongoose.Types.ObjectId();
+  const nid = new mongoose.Types.ObjectId();
+
+  // User defaults
+  const userDoc = new User({
+    username: "student1",
+    email: "student1@gm.uit.edu.vn",
+    passwordHash: "hash",
+    fullName: "Student One",
+  });
+  assert.equal(userDoc.validateSync(), undefined);
+  assert.equal(userDoc.role, "student");
+  assert.equal(userDoc.scheduleVisibility, "friends_summary");
+
+  // Notification types & scheduleNoticeId
+  assert.equal(NOTIFICATION_TYPES.includes("schedule_approval_request"), true);
+  assert.equal(NOTIFICATION_TYPES.includes("schedule_change"), true);
+  assert.equal(NOTIFICATION_TYPES.includes("schedule_notice_reviewed"), true);
+  const notifDoc = new Notification({
+    recipientId: uid,
+    actorId: lid,
+    type: "schedule_change",
+    scheduleNoticeId: nid,
+    status: "pending",
+  });
+  assert.equal(notifDoc.validateSync(), undefined);
+  assert.equal(notifDoc.scheduleNoticeId.equals(nid), true);
+
+  // Post scheduleNoticeId
+  const postDoc = new Post({ userId: uid, caption: "Nghỉ học", scheduleNoticeId: nid });
+  assert.equal(postDoc.validateSync(), undefined);
+  assert.equal(postDoc.scheduleNoticeId.equals(nid), true);
+
+  // ScheduleEntry valid + invalid
+  const validEntry = new ScheduleEntry({
+    userId: uid,
+    semester: "HK1 2024-2025",
+    courseCode: "ie224",
+    classCode: "ie224.p11.cncl",
+    courseName: "Phân tích thiết kế hướng đối tượng",
+    dayOfWeek: 3,
+    startPeriod: 6,
+    endPeriod: 9,
+    intervalWeeks: 2,
+    source: "ics",
+  });
+  assert.equal(validEntry.validateSync(), undefined);
+  assert.equal(validEntry.courseCode, "IE224");
+  assert.equal(validEntry.classCode, "IE224.P11.CNCL");
+
+  assert.ok(new ScheduleEntry({ ...validEntry.toObject(), semester: "Học kỳ 1" }).validateSync()?.errors?.semester);
+  assert.ok(new ScheduleEntry({ ...validEntry.toObject(), dayOfWeek: 1 }).validateSync()?.errors?.dayOfWeek);
+  assert.ok(new ScheduleEntry({ ...validEntry.toObject(), dayOfWeek: 9 }).validateSync()?.errors?.dayOfWeek);
+  assert.ok(new ScheduleEntry({ ...validEntry.toObject(), startPeriod: 0 }).validateSync()?.errors?.startPeriod);
+  assert.ok(new ScheduleEntry({ ...validEntry.toObject(), endPeriod: 12 }).validateSync()?.errors?.endPeriod);
+  assert.ok(new ScheduleEntry({ ...validEntry.toObject(), intervalWeeks: 3 }).validateSync()?.errors?.intervalWeeks);
+
+  // ScheduleNotice valid + invalid
+  const validNotice = new ScheduleNotice({
+    authorId: uid,
+    lecturerId: lid,
+    status: "pending_approval",
+    semester: "HK1 2024-2025",
+    classCode: "IE224.P11.CNCL",
+    courseCode: "IE224",
+    courseName: "Phân tích thiết kế hướng đối tượng",
+    cancelDate: "2024-10-15",
+    cancelStartPeriod: 6,
+    cancelEndPeriod: 9,
+    makeup: {
+      date: "2024-10-19",
+      dayOfWeek: 7,
+      startPeriod: 1,
+      endPeriod: 4,
+      room: "B3.12",
+    },
+    wantPost: true,
+  });
+  assert.equal(validNotice.validateSync(), undefined);
+
+  assert.ok(new ScheduleNotice({ ...validNotice.toObject(), status: "published" }).validateSync()?.errors?.status);
+  assert.ok(new ScheduleNotice({ ...validNotice.toObject(), semester: "HK4 2024-2025" }).validateSync()?.errors?.semester);
+
+  // ScheduleOverride valid + invalid
+  const validOverride = new ScheduleOverride({
+    userId: uid,
+    semester: "HK1 2024-2025",
+    classCode: "IE224.P11.CNCL",
+    courseCode: "IE224",
+    courseName: "Phân tích thiết kế hướng đối tượng",
+    noticeId: nid,
+    type: "cancel",
+    date: "2024-10-15",
+    dayOfWeek: 3,
+    startPeriod: 6,
+    endPeriod: 9,
+  });
+  assert.equal(validOverride.validateSync(), undefined);
+
+  assert.ok(new ScheduleOverride({ ...validOverride.toObject(), type: "reschedule" }).validateSync()?.errors?.type);
+  assert.ok(new ScheduleOverride({ ...validOverride.toObject(), semester: "2024" }).validateSync()?.errors?.semester);
+  assert.ok(new ScheduleOverride({ ...validOverride.toObject(), dayOfWeek: 1 }).validateSync()?.errors?.dayOfWeek);
 });

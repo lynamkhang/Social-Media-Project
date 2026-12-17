@@ -11,6 +11,9 @@ import Session from "../models/Session.js";
 import Conversation from "../models/Conversation.js";
 import Message from "../models/Message.js";
 import Block from "../models/Block.js";
+import ScheduleEntry from "../models/ScheduleEntry.js";
+import ScheduleNotice from "../models/ScheduleNotice.js";
+import ScheduleOverride from "../models/ScheduleOverride.js";
 import { REFRESH_COOKIE_OPTIONS } from "./authController.js";
 import { CONVO_POPULATE, formatConversation } from "./conversationController.js";
 import {
@@ -634,6 +637,14 @@ export const deleteAccount = async (req, res) => {
       ],
     }),
     Post.deleteMany({ userId }),
+    ScheduleEntry.deleteMany({ userId }),
+    ScheduleOverride.deleteMany({ userId }),
+    ScheduleNotice.deleteMany({
+      $or: [
+        { authorId: userId },
+        { lecturerId: userId, status: "pending_approval" },
+      ],
+    }),
   ];
 
   if (ownPostIds.length > 0 || commentIdsToDelete.length > 0) {

@@ -66,6 +66,11 @@ const postSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    scheduleNoticeId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "ScheduleNotice",
+      default: null,
+    },
   },
   {
     timestamps: true, // This creates createdAt and updatedAt automatically

@@ -7,6 +7,9 @@ export const NOTIFICATION_TYPES = [
   "group_invite",
   "group_invite_accepted",
   "group_removed",
+  "schedule_approval_request",
+  "schedule_change",
+  "schedule_notice_reviewed",
 ];
 
 const notificationSchema = new mongoose.Schema(
@@ -39,6 +42,11 @@ const notificationSchema = new mongoose.Schema(
     conversationId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Conversation",
+      default: null,
+    },
+    scheduleNoticeId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "ScheduleNotice",
       default: null,
     },
     preview: {
@@ -81,6 +89,14 @@ notificationSchema.index(
   {
     unique: true,
     partialFilterExpression: { type: "post_like" },
+  },
+);
+// Prevent duplicate pending schedule_change notifications on retry
+notificationSchema.index(
+  { recipientId: 1, scheduleNoticeId: 1, type: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { type: "schedule_change", status: "pending" },
   },
 );
 
