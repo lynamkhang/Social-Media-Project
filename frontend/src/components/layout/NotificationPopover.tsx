@@ -45,6 +45,20 @@ const describeNotification = (n: AppNotification): string => {
       return n.preview
         ? `đã xóa bạn khỏi nhóm "${n.preview}"`
         : "đã xóa bạn khỏi nhóm trò chuyện";
+    case "schedule_approval_request":
+      return n.preview
+        ? `đề xuất thay đổi lịch học: ${n.preview}`
+        : "đề xuất thay đổi lịch học";
+    case "schedule_change":
+      return n.preview
+        ? `thông báo lịch học: ${n.preview}`
+        : "đã thông báo thay đổi lịch học";
+    case "schedule_notice_reviewed":
+      return n.preview
+        ? `đã phản hồi đề xuất lịch học: ${n.preview}`
+        : "đã phản hồi đề xuất lịch học của bạn";
+    default:
+      return n.preview || "có thông báo mới";
   }
 };
 

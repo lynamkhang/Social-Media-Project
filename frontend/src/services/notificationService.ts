@@ -7,7 +7,10 @@ export type NotificationType =
   | "friend_accepted"
   | "group_invite"
   | "group_invite_accepted"
-  | "group_removed";
+  | "group_removed"
+  | "schedule_approval_request"
+  | "schedule_change"
+  | "schedule_notice_reviewed";
 
 export interface NotificationActor {
   _id: string;
@@ -23,6 +26,7 @@ export interface AppNotification {
   postId: string | null;
   commentId?: string | null;
   conversationId: string | null;
+  scheduleNoticeId?: string | null;
   preview: string;
   status: "pending" | "accepted" | "declined" | null;
   read: boolean;

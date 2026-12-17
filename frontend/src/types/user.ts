@@ -1,3 +1,5 @@
+import type { ScheduleVisibility, UserRole } from "./schedule";
+
 export interface User {
   _id: string;
   username: string;
@@ -15,6 +17,8 @@ export interface User {
     city?: string;
     country?: string;
   };
+  role?: UserRole;
+  scheduleVisibility?: ScheduleVisibility;
   isVerified: boolean;
   isPrivate: boolean;
   followersCount?: number;
