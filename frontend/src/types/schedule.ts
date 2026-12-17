@@ -278,7 +278,7 @@ export const isEntryActiveOnDate = (
     return false;
   }
   if (entry.intervalWeeks === 2 && entry.startDate) {
-    return daysBetween(entry.startDate, colDateStr) % 14 === 0;
+    return Math.floor(daysBetween(entry.startDate, colDateStr) / 7) % 2 === 0;
   }
   return true;
 };

@@ -1118,6 +1118,16 @@ test("scheduleParser validates UIT utilities and parses .ics, .csv, .xlsx with s
   assert.equal(isEntryActiveOnDate(biweeklyEntry, "2024-08-20"), false); // before startDate
   assert.equal(isEntryActiveOnDate(biweeklyEntry, "2024-10-15"), false); // after endDate
 
+  const semesterStartBiweekly = {
+    dayOfWeek: 4,
+    startDate: "2024-09-02",
+    endDate: "2024-10-01",
+    intervalWeeks: 2,
+  };
+  assert.equal(isEntryActiveOnDate(semesterStartBiweekly, "2024-09-04"), true);  // week 0 Wed
+  assert.equal(isEntryActiveOnDate(semesterStartBiweekly, "2024-09-11"), false); // week 1 Wed (off)
+  assert.equal(isEntryActiveOnDate(semesterStartBiweekly, "2024-09-18"), true);  // week 2 Wed (on)
+
   const undatedWeekly = { dayOfWeek: 2, startDate: null, endDate: null, intervalWeeks: 1 };
   assert.equal(isEntryActiveOnDate(undatedWeekly, "2024-09-02"), true);
   assert.equal(isEntryActiveOnDate(undatedWeekly, "2024-09-03"), false);
