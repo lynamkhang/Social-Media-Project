@@ -20,6 +20,7 @@ export const formatNotification = (doc, fallbackActor = DEFAULT_ACTOR) => ({
   postId: doc.postId ?? null,
   commentId: doc.commentId ?? null,
   conversationId: doc.conversationId ?? null,
+  scheduleNoticeId: doc.scheduleNoticeId ?? null,
   preview: doc.preview || "",
   status: doc.status ?? null,
   read: Boolean(doc.read),
@@ -38,6 +39,7 @@ export const notifyUser = async ({
   postId = null,
   commentId = null,
   conversationId = null,
+  scheduleNoticeId = null,
   preview = "",
   status,
 }) => {
@@ -58,6 +60,7 @@ export const notifyUser = async ({
       postId,
       commentId,
       conversationId,
+      scheduleNoticeId,
       preview: trimmedPreview,
       ...(status ? { status } : {}),
     });

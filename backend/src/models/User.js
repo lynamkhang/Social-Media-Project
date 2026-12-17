@@ -68,6 +68,16 @@ const userSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    role: {
+      type: String,
+      enum: ["student", "lecturer"],
+      default: "student",
+    },
+    scheduleVisibility: {
+      type: String,
+      enum: ["friends_summary", "friends_full", "private"],
+      default: "friends_summary",
+    },
   },
   {
     timestamps: true,
