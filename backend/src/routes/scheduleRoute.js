@@ -1,13 +1,21 @@
 import express from "express";
 import multer from "multer";
 import {
+  applyScheduleNotice,
+  approveScheduleNotice,
+  createPersonalOverride,
   createScheduleEntry,
+  createScheduleNotice,
   deleteScheduleEntry,
+  deleteScheduleOverride,
+  dismissScheduleNotice,
   getClassmates,
   getFreeSlots,
   getSchedule,
   importSchedule,
   parseScheduleUpload,
+  rejectScheduleNotice,
+  searchLecturers,
   updateScheduleEntry,
   updateScheduleVisibility,
 } from "../controllers/scheduleController.js";
@@ -24,6 +32,7 @@ const scheduleUpload = multer({
 });
 
 const parseImportRateLimit = createRateLimit(20, 15 * 60 * 1000);
+const noticeRateLimit = createRateLimit(5, 60 * 60 * 1000);
 
 router.get("/", getSchedule);
 router.post(
@@ -39,5 +48,13 @@ router.delete("/entries/:entryId", deleteScheduleEntry);
 router.patch("/visibility", updateScheduleVisibility);
 router.get("/classmates", getClassmates);
 router.get("/free-slots", getFreeSlots);
+router.get("/lecturers", searchLecturers);
+router.post("/notices", noticeRateLimit, createScheduleNotice);
+router.post("/notices/:noticeId/approve", approveScheduleNotice);
+router.post("/notices/:noticeId/reject", rejectScheduleNotice);
+router.post("/notices/:noticeId/apply", applyScheduleNotice);
+router.post("/notices/:noticeId/dismiss", dismissScheduleNotice);
+router.post("/overrides", createPersonalOverride);
+router.delete("/overrides/:overrideId", deleteScheduleOverride);
 
 export default router;

@@ -44,7 +44,10 @@ import {
   updateProfile,
 } from "./controllers/userController.js";
 import { changePassword, signUp } from "./controllers/authController.js";
-import { cancelFriendRequest } from "./controllers/friendController.js";
+import {
+  cancelFriendRequest,
+  getFriendSuggestion,
+} from "./controllers/friendController.js";
 import {
   FEED_RANK_CONFIG,
   buildRankedCursor,
@@ -69,6 +72,7 @@ import {
 import Post from "./models/Post.js";
 import PostLike from "./models/PostLike.js";
 import Friend from "./models/Friend.js";
+import FriendRequest from "./models/FriendRequest.js";
 import Block from "./models/Block.js";
 import User from "./models/User.js";
 import Notification, { NOTIFICATION_TYPES } from "./models/Notification.js";
@@ -86,6 +90,14 @@ import {
   updateScheduleVisibility,
   getClassmates,
   getFreeSlots,
+  searchLecturers,
+  createScheduleNotice,
+  approveScheduleNotice,
+  rejectScheduleNotice,
+  applyScheduleNotice,
+  dismissScheduleNotice,
+  createPersonalOverride,
+  deleteScheduleOverride,
 } from "./controllers/scheduleController.js";
 
 test("isValidObjectIdString rejects 12-char strings and non-hex values", () => {
@@ -2470,6 +2482,8 @@ test("getSchedule, entry CRUD, visibility update, and parseScheduleUpload work a
   const origCreate = ScheduleEntry.create;
   const origEntryFind = ScheduleEntry.find;
   const origOverrideFind = ScheduleOverride.find;
+  const origNoticeFind = ScheduleNotice.find;
+  const origNotifFind = Notification.find;
   const origUpdate = ScheduleEntry.findOneAndUpdate;
   const origDelete = ScheduleEntry.findOneAndDelete;
   const origUserUpdate = User.findByIdAndUpdate;
@@ -2489,6 +2503,21 @@ test("getSchedule, entry CRUD, visibility update, and parseScheduleUpload work a
     });
     ScheduleOverride.find = () => ({
       sort: () => ({
+        lean: async () => [],
+      }),
+    });
+    ScheduleNotice.find = () => ({
+      sort: () => ({
+        populate: () => ({
+          populate: () => ({
+            lean: async () => [],
+          }),
+          lean: async () => [],
+        }),
+      }),
+    });
+    Notification.find = () => ({
+      select: () => ({
         lean: async () => [],
       }),
     });
@@ -2632,8 +2661,1078 @@ test("getSchedule, entry CRUD, visibility update, and parseScheduleUpload work a
     ScheduleEntry.create = origCreate;
     ScheduleEntry.find = origEntryFind;
     ScheduleOverride.find = origOverrideFind;
+    ScheduleNotice.find = origNoticeFind;
+    Notification.find = origNotifFind;
     ScheduleEntry.findOneAndUpdate = origUpdate;
     ScheduleEntry.findOneAndDelete = origDelete;
     User.findByIdAndUpdate = origUserUpdate;
+  }
+});
+
+test("student createScheduleNotice enforces approval gate, pre-DB validation, and blocks apply with 403", async () => {
+  const makeRes = () => ({
+    statusCode: 200,
+    body: null,
+    status(c) {
+      this.statusCode = c;
+      return this;
+    },
+    json(b) {
+      this.body = b;
+      return this;
+    },
+  });
+
+  const studentId = "507f1f77bcf86cd799439101";
+  const lecturerId = "507f1f77bcf86cd799439102";
+  const noticeId = "507f1f77bcf86cd799439199";
+  const studentUser = {
+    _id: studentId,
+    username: "sv_a",
+    fullName: "Nguyễn Văn A",
+    avatarUrl: null,
+    role: "student",
+  };
+
+  const origEntryFind = ScheduleEntry.find;
+  const origUserFindById = User.findById;
+  const origBlockExists = Block.exists;
+  const origNoticeCreate = ScheduleNotice.create;
+  const origNoticeFindById = ScheduleNotice.findById;
+  const origNotifCreate = Notification.create;
+  const origPostCreate = Post.create;
+  const origOverrideUpsert = ScheduleOverride.findOneAndUpdate;
+
+  let dbCalled = false;
+  const tripDb = () => {
+    dbCalled = true;
+    throw new Error("DB should not be called on pre-DB validation failure");
+  };
+
+  try {
+    // 1. Pre-DB validation checks (400/403 before DB access)
+    ScheduleEntry.find = tripDb;
+    User.findById = tripDb;
+    ScheduleNotice.create = tripDb;
+    ScheduleNotice.findById = tripDb;
+    ScheduleOverride.findOneAndUpdate = tripDb;
+
+    const rBadSem = makeRes();
+    await createScheduleNotice(
+      { body: { semester: "HK1", classCode: "IE224.P11", cancelDate: "2024-10-15", lecturerId }, user: studentUser },
+      rBadSem,
+    );
+    assert.equal(rBadSem.statusCode, 400);
+
+    const rNoChange = makeRes();
+    await createScheduleNotice(
+      { body: { semester: "HK1 2024-2025", classCode: "IE224.P11", lecturerId }, user: studentUser },
+      rNoChange,
+    );
+    assert.equal(rNoChange.statusCode, 400);
+
+    const rBadPeriods = makeRes();
+    await createScheduleNotice(
+      {
+        body: {
+          semester: "HK1 2024-2025",
+          classCode: "IE224.P11",
+          lecturerId,
+          cancelDate: "2024-10-15",
+          cancelStartPeriod: 9,
+          cancelEndPeriod: 6,
+        },
+        user: studentUser,
+      },
+      rBadPeriods,
+    );
+    assert.equal(rBadPeriods.statusCode, 400);
+
+    const rMissingLecturer = makeRes();
+    await createScheduleNotice(
+      { body: { semester: "HK1 2024-2025", classCode: "IE224.P11", cancelDate: "2024-10-15" }, user: studentUser },
+      rMissingLecturer,
+    );
+    assert.equal(rMissingLecturer.statusCode, 400);
+
+    const rStudentApprove = makeRes();
+    await approveScheduleNotice({ params: { noticeId }, user: studentUser }, rStudentApprove);
+    assert.equal(rStudentApprove.statusCode, 403);
+
+    const rBadOverride = makeRes();
+    await createPersonalOverride(
+      {
+        body: {
+          semester: "HK1 2024-2025",
+          classCode: "IE224.P11",
+          type: "invalid",
+          date: "2024-10-15",
+          startPeriod: 6,
+          endPeriod: 9,
+        },
+        user: studentUser,
+      },
+      rBadOverride,
+    );
+    assert.equal(rBadOverride.statusCode, 400);
+    assert.equal(dbCalled, false);
+
+    // 2. Non-enrolled student -> 403
+    ScheduleEntry.find = () => ({
+      select: () => ({ lean: async () => [] }),
+    });
+    User.findById = () => ({
+      select: () => ({ lean: async () => ({ _id: lecturerId, role: "lecturer" }) }),
+    });
+    Block.exists = async () => null;
+
+    const rNotEnrolled = makeRes();
+    await createScheduleNotice(
+      {
+        body: {
+          semester: "HK1 2024-2025",
+          classCode: "IE224.P11.CNCL",
+          lecturerId,
+          cancelDate: "2024-10-15",
+        },
+        user: studentUser,
+      },
+      rNotEnrolled,
+    );
+    assert.equal(rNotEnrolled.statusCode, 403);
+
+    // 3. Enrolled student proposes notice with wantPost: true -> pending_approval, 1 notif to lecturer ONLY, 0 posts
+    const createdNotifications = [];
+    let postCreateCalls = 0;
+    let savedNotice = null;
+    let overrideUpsertCalls = 0;
+
+    ScheduleEntry.find = () => ({
+      select: () => ({
+        lean: async () => [
+          {
+            classCode: "IE224.P11.CNCL",
+            courseCode: "IE224",
+            courseName: "PTTK hướng đối tượng",
+            dayOfWeek: 3, // 2024-10-15 is Tuesday (dayOfWeek 3)
+            startPeriod: 6,
+            endPeriod: 9,
+          },
+        ],
+      }),
+    });
+    ScheduleNotice.create = async (doc) => {
+      savedNotice = { _id: noticeId, ...doc };
+      return savedNotice;
+    };
+    Notification.create = async (doc) => {
+      createdNotifications.push(doc);
+      return { _id: `notif-${createdNotifications.length}`, ...doc, createdAt: new Date() };
+    };
+    Post.create = async (doc) => {
+      postCreateCalls++;
+      return { _id: "post-1", ...doc };
+    };
+    ScheduleOverride.findOneAndUpdate = () => {
+      overrideUpsertCalls++;
+      return { lean: async () => ({}) };
+    };
+
+    const rPropose = makeRes();
+    await createScheduleNotice(
+      {
+        body: {
+          semester: "HK1 2024-2025",
+          classCode: "ie224.p11.cncl",
+          lecturerId,
+          cancelDate: "2024-10-15",
+          reason: "Giảng viên đi công tác",
+          wantPost: true,
+        },
+        user: studentUser,
+      },
+      rPropose,
+    );
+
+    assert.equal(rPropose.statusCode, 201);
+    assert.equal(rPropose.body.post, null);
+    assert.equal(rPropose.body.notice.status, "pending_approval");
+    assert.equal(rPropose.body.notice.courseCode, "IE224");
+    assert.equal(rPropose.body.notice.courseName, "PTTK hướng đối tượng");
+    assert.equal(rPropose.body.notice.cancelStartPeriod, 6);
+    assert.equal(rPropose.body.notice.cancelEndPeriod, 9);
+    assert.equal(rPropose.body.notice.wantPost, true);
+    assert.equal(postCreateCalls, 0);
+    assert.equal(createdNotifications.length, 1);
+    assert.equal(createdNotifications[0].recipientId.toString(), lecturerId);
+    assert.equal(createdNotifications[0].type, "schedule_approval_request");
+    assert.equal(createdNotifications[0].status, "pending");
+    assert.equal(createdNotifications[0].scheduleNoticeId.toString(), noticeId);
+
+    // 4. applyScheduleNotice MUST reject pending_approval notice with 403
+    ScheduleNotice.findById = () => ({
+      lean: async () => savedNotice,
+    });
+    const rApplyPending = makeRes();
+    await applyScheduleNotice({ params: { noticeId }, user: studentUser }, rApplyPending);
+    assert.equal(rApplyPending.statusCode, 403);
+    assert.equal(overrideUpsertCalls, 0);
+  } finally {
+    ScheduleEntry.find = origEntryFind;
+    User.findById = origUserFindById;
+    Block.exists = origBlockExists;
+    ScheduleNotice.create = origNoticeCreate;
+    ScheduleNotice.findById = origNoticeFindById;
+    Notification.create = origNotifCreate;
+    Post.create = origPostCreate;
+    ScheduleOverride.findOneAndUpdate = origOverrideUpsert;
+  }
+});
+
+test("lecturer approve/reject notices enforce atomic 409, privacy-preserving fan-out (including private classmates), and direct publish", async () => {
+  const makeRes = () => ({
+    statusCode: 200,
+    body: null,
+    status(c) {
+      this.statusCode = c;
+      return this;
+    },
+    json(b) {
+      this.body = b;
+      return this;
+    },
+  });
+
+  const lecturerId = "507f1f77bcf86cd799439201";
+  const otherLecturerId = "507f1f77bcf86cd799439202";
+  const authorStudentId = "507f1f77bcf86cd799439203";
+  const privateClassmateId = "507f1f77bcf86cd799439204";
+  const blockedClassmateId = "507f1f77bcf86cd799439205";
+  const noticeId = "507f1f77bcf86cd799439210";
+  const rejectNoticeId = "507f1f77bcf86cd799439211";
+  const directNoticeId = "507f1f77bcf86cd799439212";
+  const postId = "507f1f77bcf86cd799439220";
+
+  const lecturerUser = {
+    _id: lecturerId,
+    username: "gv_uit",
+    fullName: "TS. Trần Văn B",
+    avatarUrl: null,
+    role: "lecturer",
+  };
+
+  const origNoticeFindOneAndUpdate = ScheduleNotice.findOneAndUpdate;
+  const origNoticeFindById = ScheduleNotice.findById;
+  const origNoticeUpdateOne = ScheduleNotice.updateOne;
+  const origNoticeCreate = ScheduleNotice.create;
+  const origEntryDistinct = ScheduleEntry.distinct;
+  const origEntryFindOne = ScheduleEntry.findOne;
+  const origBlockFind = Block.find;
+  const origPostCreate = Post.create;
+  const origNotifCreate = Notification.create;
+  const origNotifUpdateMany = Notification.updateMany;
+
+  let noticeState = {
+    _id: noticeId,
+    authorId: authorStudentId,
+    lecturerId,
+    status: "pending_approval",
+    semester: "HK1 2024-2025",
+    classCode: "IE224.P11.CNCL",
+    courseCode: "IE224",
+    courseName: "PTTK hướng đối tượng",
+    cancelDate: "2024-10-15",
+    cancelStartPeriod: 6,
+    cancelEndPeriod: 9,
+    makeup: {
+      date: "2024-10-19",
+      dayOfWeek: 7,
+      startPeriod: 1,
+      endPeriod: 4,
+      room: "B3.12",
+    },
+    reason: "Hội nghị khoa học",
+    wantPost: true,
+    postId: null,
+  };
+
+  let rejectState = {
+    ...noticeState,
+    _id: rejectNoticeId,
+    wantPost: true,
+  };
+
+  const createdNotifications = [];
+  const notifUpdates = [];
+  const createdPosts = [];
+
+  try {
+    ScheduleNotice.findOneAndUpdate = async (filter, update) => {
+      const target =
+        filter._id === noticeId
+          ? noticeState
+          : filter._id === rejectNoticeId
+            ? rejectState
+            : null;
+      if (!target) return null;
+      if (
+        target.lecturerId.toString() === filter.lecturerId.toString() &&
+        target.status === filter.status
+      ) {
+        Object.assign(target, update.$set);
+        return { ...target };
+      }
+      return null;
+    };
+    ScheduleNotice.findById = (id) => ({
+      select: () => ({
+        lean: async () => {
+          if (id === noticeId) return { ...noticeState };
+          if (id === rejectNoticeId) return { ...rejectState };
+          return null;
+        },
+      }),
+    });
+    ScheduleNotice.updateOne = async () => ({ modifiedCount: 1 });
+    ScheduleNotice.create = async (doc) => ({ _id: directNoticeId, ...doc });
+    ScheduleEntry.findOne = () => ({
+      select: () => ({ lean: async () => null }),
+    });
+    // Enrolled students include author, private classmate (no visibility filter!), and blocked classmate
+    ScheduleEntry.distinct = async () => [
+      authorStudentId,
+      privateClassmateId,
+      blockedClassmateId,
+      lecturerId,
+    ];
+    Block.find = () => ({
+      select: () => ({
+        lean: async () => [{ blockerId: blockedClassmateId, blockedId: lecturerId }],
+      }),
+    });
+    Post.create = async (doc) => {
+      const p = { _id: postId, ...doc };
+      createdPosts.push(p);
+      return p;
+    };
+    Notification.create = async (doc) => {
+      createdNotifications.push(doc);
+      return { _id: `n-${createdNotifications.length}`, ...doc, createdAt: new Date() };
+    };
+    Notification.updateMany = async (filter, update) => {
+      notifUpdates.push({ filter, update });
+      return { modifiedCount: 1 };
+    };
+
+    // 1. Wrong lecturer gets 403
+    const rWrongLect = makeRes();
+    await approveScheduleNotice(
+      { params: { noticeId }, user: { ...lecturerUser, _id: otherLecturerId } },
+      rWrongLect,
+    );
+    assert.equal(rWrongLect.statusCode, 403);
+    assert.equal(createdNotifications.length, 0);
+
+    // 2. Concurrent double-approve: first wins (200), second gets 409 with zero extra notifications/posts
+    const [rApp1, rApp2] = [makeRes(), makeRes()];
+    await Promise.all([
+      approveScheduleNotice({ params: { noticeId }, user: lecturerUser }, rApp1),
+      approveScheduleNotice({ params: { noticeId }, user: lecturerUser }, rApp2),
+    ]);
+
+    const statuses = [rApp1.statusCode, rApp2.statusCode].sort();
+    assert.deepEqual(statuses, [200, 409]);
+
+    const okRes = rApp1.statusCode === 200 ? rApp1 : rApp2;
+    assert.equal(okRes.body.notice.status, "approved");
+    assert.equal(okRes.body.post._id, postId);
+    assert.deepEqual(okRes.body.post.tags, ["IE224", "IE224.P11.CNCL"]);
+    assert.equal(okRes.body.post.scheduleNoticeId, noticeId);
+    // Privacy: never expose recipient identities or counts in response
+    assert.equal("recipients" in okRes.body, false);
+    assert.equal("recipientCount" in okRes.body, false);
+    assert.equal("notifiedCount" in okRes.body, false);
+
+    // Exactly 1 post created across both concurrent calls
+    assert.equal(createdPosts.length, 1);
+    // Lecturer approval request notification marked accepted + read
+    assert.equal(notifUpdates.length, 1);
+    assert.equal(notifUpdates[0].update.$set.status, "accepted");
+    assert.equal(notifUpdates[0].update.$set.read, true);
+    // Exactly 2 classmates notified: authorStudentId + privateClassmateId (NOT blockedClassmateId, NOT lecturerId)
+    assert.equal(createdNotifications.length, 2);
+    assert.deepEqual(
+      createdNotifications.map((n) => n.recipientId.toString()).sort(),
+      [authorStudentId, privateClassmateId].sort(),
+    );
+    assert.ok(
+      createdNotifications.every(
+        (n) =>
+          n.type === "schedule_change" &&
+          n.status === "pending" &&
+          n.scheduleNoticeId === noticeId,
+      ),
+    );
+
+    // 3. Lecturer reject transitions pending_approval -> rejected, notifies ONLY authorId, 0 posts, 0 classmates
+    createdNotifications.length = 0;
+    createdPosts.length = 0;
+    notifUpdates.length = 0;
+
+    const rReject = makeRes();
+    await rejectScheduleNotice(
+      {
+        params: { noticeId: rejectNoticeId },
+        body: { reviewNote: "Lớp vẫn học bình thường" },
+        user: lecturerUser,
+      },
+      rReject,
+    );
+    assert.equal(rReject.statusCode, 200);
+    assert.equal(rReject.body.notice.status, "rejected");
+    assert.equal(rReject.body.notice.reviewNote, "Lớp vẫn học bình thường");
+    assert.equal(createdPosts.length, 0);
+    assert.equal(notifUpdates[0].update.$set.status, "declined");
+    assert.equal(createdNotifications.length, 1);
+    assert.equal(createdNotifications[0].recipientId.toString(), authorStudentId);
+    assert.equal(createdNotifications[0].type, "schedule_notice_reviewed");
+
+    // Second reject returns 409
+    const rRejectAgain = makeRes();
+    await rejectScheduleNotice(
+      { params: { noticeId: rejectNoticeId }, body: {}, user: lecturerUser },
+      rRejectAgain,
+    );
+    assert.equal(rRejectAgain.statusCode, 409);
+
+    // 4. Lecturer direct createScheduleNotice (no .ics required, wantPost: false) publishes immediately
+    createdNotifications.length = 0;
+    createdPosts.length = 0;
+    const rDirect = makeRes();
+    await createScheduleNotice(
+      {
+        body: {
+          semester: "HK1 2024-2025",
+          classCode: "IE224.P11.CNCL",
+          cancelDate: "2024-10-22",
+          cancelStartPeriod: 6,
+          cancelEndPeriod: 9,
+          wantPost: false,
+        },
+        user: lecturerUser,
+      },
+      rDirect,
+    );
+    assert.equal(rDirect.statusCode, 201);
+    assert.equal(rDirect.body.notice.status, "approved");
+    assert.equal(rDirect.body.post, null);
+    assert.equal(createdPosts.length, 0);
+    assert.equal(createdNotifications.length, 2);
+  } finally {
+    ScheduleNotice.findOneAndUpdate = origNoticeFindOneAndUpdate;
+    ScheduleNotice.findById = origNoticeFindById;
+    ScheduleNotice.updateOne = origNoticeUpdateOne;
+    ScheduleNotice.create = origNoticeCreate;
+    ScheduleEntry.distinct = origEntryDistinct;
+    ScheduleEntry.findOne = origEntryFindOne;
+    Block.find = origBlockFind;
+    Post.create = origPostCreate;
+    Notification.create = origNotifCreate;
+    Notification.updateMany = origNotifUpdateMany;
+  }
+});
+
+test("applyScheduleNotice, dismiss, personal overrides, searchLecturers, and getSchedule notice queues work end-to-end", async () => {
+  const makeRes = () => ({
+    statusCode: 200,
+    body: null,
+    status(c) {
+      this.statusCode = c;
+      return this;
+    },
+    json(b) {
+      this.body = b;
+      return this;
+    },
+  });
+
+  const studentId = "507f1f77bcf86cd799439301";
+  const lecturerAId = "507f1f77bcf86cd799439302";
+  const lecturerBId = "507f1f77bcf86cd799439303";
+  const blockedLecturerId = "507f1f77bcf86cd799439304";
+  const noticeId = "507f1f77bcf86cd799439310";
+  const declinedNoticeId = "507f1f77bcf86cd799439311";
+  const appliedNoticeId = "507f1f77bcf86cd799439312";
+  const overrideId = "507f1f77bcf86cd799439320";
+
+  const studentUser = { _id: studentId, role: "student", scheduleVisibility: "friends_summary" };
+  const lecturerUser = { _id: lecturerAId, role: "lecturer", scheduleVisibility: "friends_summary" };
+
+  const origNoticeFindById = ScheduleNotice.findById;
+  const origNoticeFind = ScheduleNotice.find;
+  const origEntryFind = ScheduleEntry.find;
+  const origEntryDistinct = ScheduleEntry.distinct;
+  const origOverrideUpsert = ScheduleOverride.findOneAndUpdate;
+  const origOverrideCreate = ScheduleOverride.create;
+  const origOverrideDelete = ScheduleOverride.findOneAndDelete;
+  const origOverrideFind = ScheduleOverride.find;
+  const origNotifUpdateMany = Notification.updateMany;
+  const origNotifFind = Notification.find;
+  const origBlockFind = Block.find;
+  const origUserFind = User.find;
+
+  try {
+    // 1. applyScheduleNotice idempotently upserts cancel + makeup and accepts pending notification
+    const approvedNotice = {
+      _id: noticeId,
+      status: "approved",
+      semester: "HK1 2024-2025",
+      classCode: "IE224.P11.CNCL",
+      courseCode: "IE224",
+      courseName: "PTTK",
+      cancelDate: "2024-10-15", // Tuesday (dayOfWeek 3)
+      cancelStartPeriod: null,
+      cancelEndPeriod: null,
+      makeup: {
+        date: "2024-10-19",
+        dayOfWeek: 7,
+        startPeriod: 1,
+        endPeriod: 4,
+        room: "B3.12",
+      },
+      reason: "Nghỉ lễ",
+    };
+
+    const upsertCalls = [];
+    const notifUpdateCalls = [];
+
+    ScheduleNotice.findById = () => ({ lean: async () => approvedNotice });
+    ScheduleEntry.find = () => ({
+      select: () => ({
+        lean: async () => [{ dayOfWeek: 3, startPeriod: 6, endPeriod: 9 }],
+      }),
+    });
+    ScheduleOverride.findOneAndUpdate = (filter, update) => {
+      upsertCalls.push({ filter, update });
+      return {
+        lean: async () => ({ _id: `ov-${upsertCalls.length}`, ...update.$setOnInsert }),
+      };
+    };
+    Notification.updateMany = async (filter, update) => {
+      notifUpdateCalls.push({ filter, update });
+      return { modifiedCount: 1 };
+    };
+
+    const rApply = makeRes();
+    await applyScheduleNotice({ params: { noticeId }, user: studentUser }, rApply);
+    assert.equal(rApply.statusCode, 200);
+    assert.equal(rApply.body.overrides.length, 2);
+    // Cancel period resolved from viewer's Tuesday ScheduleEntry (6..9)
+    assert.equal(rApply.body.overrides[0].type, "cancel");
+    assert.equal(rApply.body.overrides[0].startPeriod, 6);
+    assert.equal(rApply.body.overrides[0].endPeriod, 9);
+    assert.equal(rApply.body.overrides[1].type, "makeup");
+    assert.equal(rApply.body.overrides[1].room, "B3.12");
+    assert.equal(notifUpdateCalls[0].update.$set.status, "accepted");
+
+    // 2. dismissScheduleNotice marks pending schedule_change notification declined
+    notifUpdateCalls.length = 0;
+    const rDismiss = makeRes();
+    await dismissScheduleNotice({ params: { noticeId }, user: studentUser }, rDismiss);
+    assert.equal(rDismiss.statusCode, 200);
+    assert.deepEqual(rDismiss.body, { dismissed: true });
+    assert.equal(notifUpdateCalls[0].update.$set.status, "declined");
+    assert.equal(notifUpdateCalls[0].update.$set.read, true);
+
+    // 3. createPersonalOverride & deleteScheduleOverride
+    ScheduleOverride.create = async (doc) => ({ _id: overrideId, ...doc });
+    const rPersonal = makeRes();
+    await createPersonalOverride(
+      {
+        body: {
+          semester: "HK1 2024-2025",
+          classCode: "ie224.p11",
+          type: "cancel",
+          date: "2024-10-15",
+          startPeriod: 6,
+          endPeriod: 9,
+          reason: "Nghỉ cá nhân",
+        },
+        user: studentUser,
+      },
+      rPersonal,
+    );
+    assert.equal(rPersonal.statusCode, 201);
+    assert.equal(rPersonal.body.override.noticeId, null);
+    assert.equal(rPersonal.body.override.dayOfWeek, 3);
+
+    ScheduleOverride.findOneAndDelete = async () => null;
+    const rDel404 = makeRes();
+    await deleteScheduleOverride({ params: { overrideId }, user: studentUser }, rDel404);
+    assert.equal(rDel404.statusCode, 404);
+
+    ScheduleOverride.findOneAndDelete = async () => ({ _id: overrideId });
+    const rDel200 = makeRes();
+    await deleteScheduleOverride({ params: { overrideId }, user: studentUser }, rDel200);
+    assert.equal(rDel200.statusCode, 200);
+    assert.deepEqual(rDel200.body, { deletedId: overrideId });
+
+    // 4. searchLecturers excludes blocked, prioritizes matchesClass
+    Block.find = () => ({
+      select: () => ({
+        lean: async () => [{ blockerId: studentId, blockedId: blockedLecturerId }],
+      }),
+    });
+    User.find = (query) => {
+      const blocked = new Set((query._id?.$nin || []).map(String));
+      const all = [
+        { _id: lecturerAId, username: "gv_a", fullName: "Lê Văn Khác", avatarUrl: null },
+        { _id: lecturerBId, username: "gv_b", fullName: "Nguyễn Văn Trùng", avatarUrl: "b.png" },
+        { _id: blockedLecturerId, username: "gv_block", fullName: "Nguyễn Văn Bị Chặn", avatarUrl: null },
+      ].filter((u) => !blocked.has(u._id));
+      return {
+        select: () => ({
+          limit: () => ({
+            lean: async () => all,
+          }),
+        }),
+      };
+    };
+    ScheduleEntry.find = () => ({
+      select: () => ({
+        lean: async () => [{ lecturer: "TS. Nguyễn Văn Trùng" }],
+      }),
+    });
+    ScheduleEntry.distinct = async () => [];
+
+    const rSearch = makeRes();
+    await searchLecturers(
+      { query: { q: "van", classCode: "IE224.P11.CNCL" }, user: studentUser },
+      rSearch,
+    );
+    assert.equal(rSearch.statusCode, 200);
+    assert.equal(rSearch.body.lecturers.length, 2);
+    assert.equal(rSearch.body.lecturers[0]._id, lecturerBId);
+    assert.equal(rSearch.body.lecturers[0].matchesClass, true);
+    assert.equal(rSearch.body.lecturers[1]._id, lecturerAId);
+    assert.equal(rSearch.body.lecturers[1].matchesClass, false);
+
+    // 5. getSchedule populates pendingNotices (filtering applied & declined), myPendingProposals, and lecturer pendingApprovals
+    ScheduleEntry.distinct = async () => ["HK1 2024-2025"];
+    ScheduleEntry.find = () => ({
+      sort: () => ({
+        lean: async () => [{ _id: "e1", classCode: "IE224.P11.CNCL" }],
+      }),
+    });
+    ScheduleOverride.find = () => ({
+      sort: () => ({
+        lean: async () => [{ _id: "ov1", noticeId: appliedNoticeId }],
+      }),
+    });
+    ScheduleNotice.find = (query) => {
+      if (query.status === "approved") {
+        return {
+          sort: () => ({
+            populate: () => ({
+              populate: () => ({
+                lean: async () => [
+                  { _id: noticeId, classCode: "IE224.P11.CNCL", status: "approved" },
+                  { _id: declinedNoticeId, classCode: "IE224.P11.CNCL", status: "approved" },
+                  { _id: appliedNoticeId, classCode: "IE224.P11.CNCL", status: "approved" },
+                ],
+              }),
+            }),
+          }),
+        };
+      }
+      if (query.authorId) {
+        return {
+          sort: () => ({
+            populate: () => ({
+              lean: async () => [{ _id: "prop-1", status: "pending_approval" }],
+            }),
+          }),
+        };
+      }
+      if (query.lecturerId) {
+        return {
+          sort: () => ({
+            populate: () => ({
+              lean: async () => [{ _id: "appr-1", status: "pending_approval" }],
+            }),
+          }),
+        };
+      }
+      return { sort: () => ({ populate: () => ({ lean: async () => [] }) }) };
+    };
+    Notification.find = () => ({
+      select: () => ({
+        lean: async () => [{ scheduleNoticeId: declinedNoticeId }],
+      }),
+    });
+
+    const rGetStudent = makeRes();
+    await getSchedule({ query: {}, user: studentUser }, rGetStudent);
+    assert.equal(rGetStudent.statusCode, 200);
+    assert.deepEqual(
+      rGetStudent.body.pendingNotices.map((n) => n._id),
+      [noticeId],
+    );
+    assert.deepEqual(
+      rGetStudent.body.myPendingProposals.map((n) => n._id),
+      ["prop-1"],
+    );
+    assert.deepEqual(rGetStudent.body.pendingApprovals, []);
+
+    // Lecturer with NO imported semesters still gets pendingApprovals
+    ScheduleEntry.distinct = async () => [];
+    const rGetLecturer = makeRes();
+    await getSchedule({ query: {}, user: lecturerUser }, rGetLecturer);
+    assert.equal(rGetLecturer.statusCode, 200);
+    assert.equal(rGetLecturer.body.activeSemester, null);
+    assert.deepEqual(
+      rGetLecturer.body.pendingApprovals.map((n) => n._id),
+      ["appr-1"],
+    );
+  } finally {
+    ScheduleNotice.findById = origNoticeFindById;
+    ScheduleNotice.find = origNoticeFind;
+    ScheduleEntry.find = origEntryFind;
+    ScheduleEntry.distinct = origEntryDistinct;
+    ScheduleOverride.findOneAndUpdate = origOverrideUpsert;
+    ScheduleOverride.create = origOverrideCreate;
+    ScheduleOverride.findOneAndDelete = origOverrideDelete;
+    ScheduleOverride.find = origOverrideFind;
+    Notification.updateMany = origNotifUpdateMany;
+    Notification.find = origNotifFind;
+    Block.find = origBlockFind;
+    User.find = origUserFind;
+  }
+});
+
+test("getFriendSuggestion boosts same-class strangers and enforces scheduleVisibility reciprocity", async () => {
+  const makeRes = () => ({
+    statusCode: 200,
+    body: null,
+    status(c) {
+      this.statusCode = c;
+      return this;
+    },
+    json(b) {
+      this.body = b;
+      return this;
+    },
+  });
+
+  const viewerId = "507f1f77bcf86cd799439401";
+  const sameClassStrangerId = "507f1f77bcf86cd799439402";
+  const privateClassmateId = "507f1f77bcf86cd799439403";
+  const randomUserId = "507f1f77bcf86cd799439404";
+  const myFriendId = "507f1f77bcf86cd799439405";
+  const privateMutualClassmateId = "507f1f77bcf86cd799439406";
+
+  const origFriendFind = Friend.find;
+  const origFriendAggregate = Friend.aggregate;
+  const origFriendReqFind = FriendRequest.find;
+  const origUserFindById = User.findById;
+  const origUserFind = User.find;
+  const origBlockFind = Block.find;
+  const origEntryDistinct = ScheduleEntry.distinct;
+  const origEntryAggregate = ScheduleEntry.aggregate;
+
+  let viewerScheduleVisibility = "friends_summary";
+  let scheduleLookupCalls = 0;
+
+  try {
+    Friend.find = () => ({
+      select: () => ({
+        lean: async () => [{ userA: viewerId, userB: myFriendId }],
+      }),
+    });
+    Friend.aggregate = async () => [
+      { _id: new mongoose.Types.ObjectId(privateMutualClassmateId), mutualFriendsCount: 1 },
+    ];
+    FriendRequest.find = () => ({ select: () => ({ lean: async () => [] }) });
+    Block.find = () => ({ select: () => ({ lean: async () => [] }) });
+    User.findById = () => ({
+      select: () => ({
+        lean: async () => ({
+          _id: viewerId,
+          interests: ["AI"],
+          location: { city: "HCM" },
+          scheduleVisibility: viewerScheduleVisibility,
+        }),
+      }),
+    });
+    ScheduleEntry.distinct = async (field) => {
+      scheduleLookupCalls++;
+      if (field === "semester") return ["HK1 2024-2025"];
+      if (field === "classCode") return ["IE224.P11.CNCL"];
+      return [];
+    };
+    ScheduleEntry.aggregate = async () => {
+      scheduleLookupCalls++;
+      return [
+        { _id: new mongoose.Types.ObjectId(sameClassStrangerId), sharedClasses: ["IE224.P11.CNCL"] },
+        { _id: new mongoose.Types.ObjectId(privateClassmateId), sharedClasses: ["IE224.P11.CNCL"] },
+        { _id: new mongoose.Types.ObjectId(privateMutualClassmateId), sharedClasses: ["IE224.P11.CNCL"] },
+      ];
+    };
+
+    const allUsers = [
+      {
+        _id: sameClassStrangerId,
+        username: "classmate_open",
+        fullName: "Bạn Cùng Lớp",
+        avatarUrl: null,
+        interests: [],
+        location: {},
+        scheduleVisibility: "friends_summary",
+      },
+      {
+        _id: privateClassmateId,
+        username: "classmate_priv",
+        fullName: "Bạn Riêng Tư",
+        avatarUrl: null,
+        interests: [],
+        location: {},
+        scheduleVisibility: "private",
+      },
+      {
+        _id: privateMutualClassmateId,
+        username: "mutual_priv",
+        fullName: "Bạn Chung Riêng Tư",
+        avatarUrl: null,
+        interests: [],
+        location: {},
+        scheduleVisibility: "private",
+      },
+      {
+        _id: randomUserId,
+        username: "random_user",
+        fullName: "Người Khác",
+        avatarUrl: null,
+        interests: ["AI"],
+        location: { city: "HCM" },
+        scheduleVisibility: "friends_summary",
+      },
+    ];
+
+    User.find = (query) => {
+      const inSet = query._id?.$in ? new Set(query._id.$in.map(String)) : null;
+      const ninSet = query._id?.$nin ? new Set(query._id.$nin.map(String)) : null;
+      const neVis = query.scheduleVisibility?.$ne;
+      const matched = allUsers.filter((u) => {
+        if (inSet && !inSet.has(u._id)) return false;
+        if (ninSet && ninSet.has(u._id)) return false;
+        if (neVis && u.scheduleVisibility === neVis) return false;
+        return true;
+      });
+      return {
+        select: () => ({
+          lean: async () => matched,
+          limit: () => ({
+            lean: async () => matched,
+          }),
+        }),
+      };
+    };
+
+    // 1. Non-private viewer sees sameClassStranger boosted first (score 15 > mutual 10 > random 5),
+    //    private stranger excluded, and private mutual friend gets sharedClasses: [] (no schedule leak!)
+    const resOpen = makeRes();
+    await getFriendSuggestion(
+      { query: { limit: "10" }, user: { _id: viewerId } },
+      resOpen,
+    );
+    assert.equal(resOpen.statusCode, 200);
+    assert.equal(resOpen.body.suggestions[0]._id, sameClassStrangerId);
+    assert.deepEqual(resOpen.body.suggestions[0].sharedClasses, ["IE224.P11.CNCL"]);
+    assert.equal(resOpen.body.suggestions[0].score, 15);
+    assert.equal(
+      resOpen.body.suggestions.some((s) => s._id === privateClassmateId),
+      false,
+    );
+    const privMutualRow = resOpen.body.suggestions.find(
+      (s) => s._id === privateMutualClassmateId,
+    );
+    assert.ok(privMutualRow);
+    assert.deepEqual(privMutualRow.sharedClasses, []);
+    assert.equal(privMutualRow.score, 10);
+    const randomRow = resOpen.body.suggestions.find((s) => s._id === randomUserId);
+    assert.ok(randomRow);
+    assert.deepEqual(randomRow.sharedClasses, []);
+
+    // 2. Private viewer skips same-class lookup completely (reciprocity)
+    viewerScheduleVisibility = "private";
+    scheduleLookupCalls = 0;
+    const resPriv = makeRes();
+    await getFriendSuggestion(
+      { query: { limit: "10" }, user: { _id: viewerId } },
+      resPriv,
+    );
+    assert.equal(resPriv.statusCode, 200);
+    assert.equal(scheduleLookupCalls, 0);
+    assert.ok(resPriv.body.suggestions.every((s) => Array.isArray(s.sharedClasses) && s.sharedClasses.length === 0));
+  } finally {
+    Friend.find = origFriendFind;
+    Friend.aggregate = origFriendAggregate;
+    FriendRequest.find = origFriendReqFind;
+    User.findById = origUserFindById;
+    User.find = origUserFind;
+    Block.find = origBlockFind;
+    ScheduleEntry.distinct = origEntryDistinct;
+    ScheduleEntry.aggregate = origEntryAggregate;
+  }
+});
+
+test("getPosts and getPostById enrich posts with approved scheduleNotice & meta and skip DB queries for normal posts", async () => {
+  const makeRes = () => ({
+    statusCode: 200,
+    body: null,
+    status(c) {
+      this.statusCode = c;
+      return this;
+    },
+    json(b) {
+      this.body = b;
+      return this;
+    },
+  });
+
+  const viewerId = "507f1f77bcf86cd799439501";
+  const postWithNoticeId = "507f1f77bcf86cd799439510";
+  const normalPostId = "507f1f77bcf86cd799439511";
+  const noticeId = "507f1f77bcf86cd799439520";
+
+  const origFriendFind = Friend.find;
+  const origBlockFind = Block.find;
+  const origPostFind = Post.find;
+  const origPostFindOne = Post.findOne;
+  const origLikeFind = PostLike.find;
+  const origLikeExists = PostLike.exists;
+  const origNoticeFind = ScheduleNotice.find;
+  const origEntryFind = ScheduleEntry.find;
+  const origOverrideFind = ScheduleOverride.find;
+
+  let noticeQueries = 0;
+  let mockPosts = [];
+
+  try {
+    Friend.find = () => ({ select: () => ({ lean: async () => [] }) });
+    Block.find = () => ({ select: () => ({ lean: async () => [] }) });
+    Post.find = () => ({
+      sort: () => ({
+        limit: () => ({
+          populate: () => ({
+            lean: async () => mockPosts,
+          }),
+        }),
+      }),
+    });
+    PostLike.find = () => ({ select: () => ({ lean: async () => [] }) });
+    PostLike.exists = async () => null;
+    ScheduleNotice.find = () => {
+      noticeQueries++;
+      return {
+        populate: () => ({
+          populate: () => ({
+            lean: async () => [
+              {
+                _id: noticeId,
+                status: "approved",
+                semester: "HK1 2024-2025",
+                classCode: "IE224.P11.CNCL",
+                courseCode: "IE224",
+                courseName: "PTTK",
+              },
+            ],
+          }),
+        }),
+      };
+    };
+    ScheduleEntry.find = () => ({
+      select: () => ({
+        lean: async () => [{ classCode: "IE224.P11.CNCL", semester: "HK1 2024-2025" }],
+      }),
+    });
+    ScheduleOverride.find = () => ({
+      select: () => ({
+        lean: async () => [{ noticeId }],
+      }),
+    });
+
+    // 1. Normal posts -> zero ScheduleNotice queries
+    mockPosts = [
+      { _id: normalPostId, userId: viewerId, caption: "Normal", visibility: "public", createdAt: new Date() },
+    ];
+    const rNormal = makeRes();
+    await getPosts({ query: {}, user: { _id: viewerId } }, rNormal);
+    assert.equal(rNormal.statusCode, 200);
+    assert.equal(noticeQueries, 0);
+
+    // 2. Mixed feed with scheduleNoticeId -> attaches scheduleNotice & scheduleNoticeMeta
+    mockPosts = [
+      {
+        _id: postWithNoticeId,
+        userId: viewerId,
+        caption: "Nghỉ học",
+        visibility: "public",
+        scheduleNoticeId: noticeId,
+        createdAt: new Date(),
+      },
+      {
+        _id: normalPostId,
+        userId: viewerId,
+        caption: "Normal",
+        visibility: "public",
+        createdAt: new Date(),
+      },
+    ];
+    const rMixed = makeRes();
+    await getPosts({ query: {}, user: { _id: viewerId } }, rMixed);
+    assert.equal(rMixed.statusCode, 200);
+    assert.equal(noticeQueries, 1);
+    assert.equal(rMixed.body.posts[0].scheduleNotice._id, noticeId);
+    assert.deepEqual(rMixed.body.posts[0].scheduleNoticeMeta, {
+      isEnrolled: true,
+      isApplied: true,
+    });
+    assert.equal(rMixed.body.posts[1].scheduleNotice, null);
+    assert.equal(rMixed.body.posts[1].scheduleNoticeMeta, undefined);
+
+    // 3. getPostById attaches scheduleNotice & scheduleNoticeMeta
+    Post.findOne = () => ({
+      select: () => ({
+        lean: async () => ({ _id: postWithNoticeId, userId: viewerId, visibility: "public" }),
+      }),
+      populate: () => ({
+        lean: async () => ({
+          _id: postWithNoticeId,
+          userId: viewerId,
+          caption: "Nghỉ học",
+          visibility: "public",
+          scheduleNoticeId: noticeId,
+        }),
+      }),
+    });
+    const rById = makeRes();
+    await getPostById({ params: { postId: postWithNoticeId }, user: { _id: viewerId } }, rById);
+    assert.equal(rById.statusCode, 200);
+    assert.equal(rById.body.post.scheduleNotice._id, noticeId);
+    assert.deepEqual(rById.body.post.scheduleNoticeMeta, {
+      isEnrolled: true,
+      isApplied: true,
+    });
+  } finally {
+    Friend.find = origFriendFind;
+    Block.find = origBlockFind;
+    Post.find = origPostFind;
+    Post.findOne = origPostFindOne;
+    PostLike.find = origLikeFind;
+    PostLike.exists = origLikeExists;
+    ScheduleNotice.find = origNoticeFind;
+    ScheduleEntry.find = origEntryFind;
+    ScheduleOverride.find = origOverrideFind;
   }
 });

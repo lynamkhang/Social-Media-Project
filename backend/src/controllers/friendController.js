@@ -2,6 +2,8 @@ import mongoose from "mongoose";
 import Friend from "../models/Friend.js";
 import User from "../models/User.js";
 import FriendRequest from "../models/FriendRequest.js";
+import ScheduleEntry from "../models/ScheduleEntry.js";
+import { sortSemestersDesc } from "./scheduleController.js";
 import {
   getBlockedUserIdsBidirectional,
   isBlockedBetween,
@@ -271,7 +273,7 @@ export const getFriendSuggestion = async (req, res) => {
       FriendRequest.find({ $or: [{ from: userId }, { to: userId }] })
         .select("from to")
         .lean(),
-      User.findById(userId).select("interests location").lean(),
+      User.findById(userId).select("interests location scheduleVisibility").lean(),
       getBlockedUserIdsBidirectional(userId),
     ]);
 
@@ -332,37 +334,99 @@ export const getFriendSuggestion = async (req, res) => {
     }
   }
 
+  const viewerScheduleVisibility =
+    currentUser?.scheduleVisibility ??
+    req.user?.scheduleVisibility ??
+    "friends_summary";
+  const sharedClassesMap = new Map();
+  if (viewerScheduleVisibility !== "private") {
+    const rawSemesters = await ScheduleEntry.distinct("semester", { userId });
+    const activeSemester = sortSemestersDesc(rawSemesters)[0] ?? null;
+    if (activeSemester) {
+      const myClassCodes = await ScheduleEntry.distinct("classCode", {
+        userId,
+        semester: activeSemester,
+      });
+      if (myClassCodes.length > 0) {
+        const sameClassRows = await ScheduleEntry.aggregate([
+          {
+            $match: {
+              classCode: { $in: myClassCodes },
+              semester: activeSemester,
+              userId: { $nin: excludedObjectIds },
+            },
+          },
+          {
+            $group: {
+              _id: "$userId",
+              sharedClasses: { $addToSet: "$classCode" },
+            },
+          },
+          { $addFields: { sharedCount: { $size: "$sharedClasses" } } },
+          { $sort: { sharedCount: -1 } },
+          { $limit: 100 },
+        ]);
+
+        for (const row of sameClassRows) {
+          const sorted = [...(row.sharedClasses || [])].sort().slice(0, 5);
+          if (sorted.length > 0) {
+            sharedClassesMap.set(row._id.toString(), sorted);
+          }
+        }
+      }
+    }
+  }
+
   const candidateFields =
-    "_id username fullName avatarUrl interests location followersCount";
+    "_id username fullName avatarUrl interests location followersCount scheduleVisibility";
   const mutualCandidateIds = Array.from(mutualMap.keys()).map(
     (id) => new mongoose.Types.ObjectId(id),
   );
+  const sameClassOnlyIds = Array.from(sharedClassesMap.keys())
+    .filter((id) => !mutualMap.has(id))
+    .map((id) => new mongoose.Types.ObjectId(id));
 
-  const mutualUsers =
+  const [mutualUsers, sameClassUsers] = await Promise.all([
     mutualCandidateIds.length > 0
-      ? await User.find({ _id: { $in: mutualCandidateIds } })
+      ? User.find({ _id: { $in: mutualCandidateIds } })
           .select(candidateFields)
           .lean()
-      : [];
+      : Promise.resolve([]),
+    sameClassOnlyIds.length > 0
+      ? User.find({
+          _id: { $in: sameClassOnlyIds },
+          scheduleVisibility: { $ne: "private" },
+        })
+          .select(candidateFields)
+          .lean()
+      : Promise.resolve([]),
+  ]);
 
+  const prioritizedUsers = [...mutualUsers, ...sameClassUsers];
+  const mergedCandidateIds = [...mutualCandidateIds, ...sameClassOnlyIds];
   const targetPoolSize = Math.max(limit * 2, 30);
   let fallbackUsers = [];
-  if (mutualUsers.length < targetPoolSize) {
+  if (prioritizedUsers.length < targetPoolSize) {
     fallbackUsers = await User.find({
-      _id: { $nin: [...excludedObjectIds, ...mutualCandidateIds] },
+      _id: { $nin: [...excludedObjectIds, ...mergedCandidateIds] },
     })
       .select(candidateFields)
-      .limit(targetPoolSize - mutualUsers.length)
+      .limit(targetPoolSize - prioritizedUsers.length)
       .lean();
   }
 
-  const candidates = [...mutualUsers, ...fallbackUsers];
+  const candidates = [...prioritizedUsers, ...fallbackUsers];
 
   const myCity = currentUser?.location?.city?.toLowerCase();
   const myInterests = new Set(currentUser?.interests || []);
 
   const scored = candidates.map((u) => {
-    const mutualFriendsCount = mutualMap.get(u._id.toString()) || 0;
+    const uidStr = u._id.toString();
+    const mutualFriendsCount = mutualMap.get(uidStr) || 0;
+    const sharedClasses =
+      u.scheduleVisibility === "private"
+        ? []
+        : sharedClassesMap.get(uidStr) || [];
     const sameCity =
       myCity && u.location?.city?.toLowerCase() === myCity ? 1 : 0;
     const commonInterests = (u.interests || []).filter((i) =>
@@ -370,7 +434,10 @@ export const getFriendSuggestion = async (req, res) => {
     ).length;
 
     const score =
-      mutualFriendsCount * 10 + sameCity * 3 + commonInterests * 2;
+      sharedClasses.length * 15 +
+      mutualFriendsCount * 10 +
+      sameCity * 3 +
+      commonInterests * 2;
 
     return {
       _id: u._id,
@@ -378,6 +445,7 @@ export const getFriendSuggestion = async (req, res) => {
       fullName: u.fullName,
       avatarUrl: u.avatarUrl,
       mutualFriendsCount,
+      sharedClasses,
       score,
     };
   });

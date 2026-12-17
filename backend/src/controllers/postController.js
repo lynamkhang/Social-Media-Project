@@ -4,6 +4,9 @@ import PostLike from "../models/PostLike.js";
 import Comment, { COMMENT_REACTION_TYPES } from "../models/Comment.js";
 import Notification from "../models/Notification.js";
 import User from "../models/User.js";
+import ScheduleNotice from "../models/ScheduleNotice.js";
+import ScheduleEntry from "../models/ScheduleEntry.js";
+import ScheduleOverride from "../models/ScheduleOverride.js";
 import {
   cleanupTempFiles,
   destroyCloudinaryMedia,
@@ -300,6 +303,72 @@ export const deletePost = async (req, res) => {
   return res.status(200).json({ message: "Đã xóa bài đăng thành công" });
 };
 
+const attachScheduleNotices = async (posts, userId) => {
+  if (!posts.length) return posts;
+  const noticeIds = [
+    ...new Set(posts.map((p) => p.scheduleNoticeId?.toString()).filter(Boolean)),
+  ];
+  if (noticeIds.length === 0) return posts;
+
+  const notices = await ScheduleNotice.find({
+    _id: { $in: noticeIds },
+    status: "approved",
+  })
+    .populate("authorId", "username fullName avatarUrl")
+    .populate("lecturerId", "username fullName avatarUrl")
+    .lean();
+
+  if (notices.length === 0) {
+    return posts.map((p) => ({ ...p, scheduleNotice: null }));
+  }
+
+  const noticeMap = new Map(notices.map((n) => [n._id.toString(), n]));
+  const approvedNoticeIds = notices.map((n) => n._id);
+  const classSemesterFilters = [];
+  const seenPairs = new Set();
+  for (const n of notices) {
+    const pairKey = `${n.classCode}|${n.semester}`;
+    if (!seenPairs.has(pairKey)) {
+      seenPairs.add(pairKey);
+      classSemesterFilters.push({ classCode: n.classCode, semester: n.semester });
+    }
+  }
+
+  const [enrolledEntries, appliedOverrides] = await Promise.all([
+    ScheduleEntry.find({ userId, $or: classSemesterFilters })
+      .select("classCode semester")
+      .lean(),
+    ScheduleOverride.find({ userId, noticeId: { $in: approvedNoticeIds } })
+      .select("noticeId")
+      .lean(),
+  ]);
+
+  const enrolledPairs = new Set(
+    enrolledEntries.map((e) => `${e.classCode}|${e.semester}`),
+  );
+  const appliedNoticeIds = new Set(
+    appliedOverrides.map((o) => o.noticeId?.toString()).filter(Boolean),
+  );
+
+  return posts.map((p) => {
+    const nid = p.scheduleNoticeId?.toString();
+    const noticeObj = nid ? (noticeMap.get(nid) ?? null) : null;
+    if (!noticeObj) {
+      return { ...p, scheduleNotice: null };
+    }
+    return {
+      ...p,
+      scheduleNotice: noticeObj,
+      scheduleNoticeMeta: {
+        isEnrolled: enrolledPairs.has(
+          `${noticeObj.classCode}|${noticeObj.semester}`,
+        ),
+        isApplied: appliedNoticeIds.has(nid),
+      },
+    };
+  });
+};
+
 export const getPosts = async (req, res) => {
   const userId = req.user._id;
   const userIdStr = userId.toString();
@@ -490,10 +559,13 @@ export const getPosts = async (req, res) => {
           .lean()
       : [];
   const likedSet = new Set(likedRows.map((r) => r.postId.toString()));
-  const enrichedPosts = posts.map((p) => ({
-    ...p,
-    isLiked: likedSet.has(p._id.toString()),
-  }));
+  const enrichedPosts = await attachScheduleNotices(
+    posts.map((p) => ({
+      ...p,
+      isLiked: likedSet.has(p._id.toString()),
+    })),
+    userId,
+  );
 
   return res.status(200).json({ posts: enrichedPosts, nextCursor });
 };
@@ -522,7 +594,12 @@ export const getPostById = async (req, res) => {
     return res.status(404).json({ message: "Không tìm thấy bài đăng" });
   }
 
-  return res.status(200).json({ post: { ...post, isLiked: Boolean(liked) } });
+  const [enrichedPost] = await attachScheduleNotices(
+    [{ ...post, isLiked: Boolean(liked) }],
+    userId,
+  );
+
+  return res.status(200).json({ post: enrichedPost });
 };
 
 export const sharePost = async (req, res) => {
