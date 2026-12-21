@@ -5,15 +5,33 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { useAuthStore } from "@/stores/useAuthStore";
+import type { UserRole } from "@/types/schedule";
+
+const ROLE_OPTIONS: { value: UserRole; label: string }[] = [
+  { value: "student", label: "Sinh viên" },
+  { value: "lecturer", label: "Giảng viên" },
+];
 
 const SignupPage = () => {
   const signUp = useAuthStore((s) => s.signUp);
   const navigate = useNavigate();
   const [submitting, setSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [role, setRole] = useState<UserRole>("student");
+  const [roleOverridden, setRoleOverridden] = useState(false);
   const [confirmError, setConfirmError] = useState("");
   const [formError, setFormError] = useState("");
   const errorRef = useRef<HTMLDivElement>(null);
+
+  const handleEmailChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (roleOverridden) return;
+    const lower = e.target.value.trim().toLowerCase();
+    if (lower.endsWith("@gm.uit.edu.vn")) {
+      setRole("student");
+    } else if (lower.endsWith("@uit.edu.vn")) {
+      setRole("lecturer");
+    }
+  };
 
   const onSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -42,7 +60,7 @@ const SignupPage = () => {
     setSubmitting(true);
 
     try {
-      await signUp(username, password, email, fullname);
+      await signUp(username, password, email, fullname, role);
       navigate("/signin");
     } catch {
       setFormError(
@@ -143,8 +161,46 @@ const SignupPage = () => {
                       autoComplete="email"
                       placeholder="ban@uit.edu.vn"
                       required
+                      onChange={handleEmailChange}
                       className="h-10"
                     />
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <span
+                    id="signup-role-label"
+                    className="text-sm leading-none font-medium select-none"
+                  >
+                    Vai trò
+                  </span>
+                  <div
+                    role="radiogroup"
+                    aria-labelledby="signup-role-label"
+                    className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-muted p-1"
+                  >
+                    {ROLE_OPTIONS.map((opt) => {
+                      const active = role === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() => {
+                            setRole(opt.value);
+                            setRoleOverridden(true);
+                          }}
+                          className={`h-8 cursor-pointer rounded-md text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                            active
+                              ? "bg-card text-foreground shadow-xs"
+                              : "text-muted-foreground hover:text-foreground"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 

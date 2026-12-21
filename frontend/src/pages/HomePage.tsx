@@ -421,7 +421,16 @@ const HomePage = () => {
                         <p className="truncate text-[15px] font-medium text-foreground hover:text-primary transition-smooth">
                           {u.fullName}
                         </p>
-                        {u.mutualFriendsCount > 0 ? (
+                        {u.sharedClasses && u.sharedClasses.length > 0 ? (
+                          <p className="truncate text-xs font-medium text-primary">
+                            {u.sharedClasses.length === 1
+                              ? `Cùng lớp ${u.sharedClasses[0]}`
+                              : `Cùng ${u.sharedClasses.length} lớp (${u.sharedClasses[0]})`}
+                            {u.mutualFriendsCount > 0
+                              ? ` · ${u.mutualFriendsCount} bạn chung`
+                              : ""}
+                          </p>
+                        ) : u.mutualFriendsCount > 0 ? (
                           <p className="text-xs text-muted-foreground">
                             {u.mutualFriendsCount} bạn chung
                           </p>

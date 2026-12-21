@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 import {
   AlertTriangle,
   Ban,
+  CalendarDays,
   Eye,
   EyeOff,
   KeyRound,
@@ -13,7 +14,9 @@ import {
 import { toast } from "sonner";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { authService } from "@/services/authService";
+import { scheduleService } from "@/services/scheduleService";
 import { userService } from "@/services/userService";
+import type { ScheduleVisibility } from "@/types/schedule";
 import type { BlockedUserItem } from "@/types/user";
 import { extractApiErrorMessage } from "@/lib/utils";
 import { Card } from "@/components/ui/card";
@@ -29,6 +32,15 @@ import {
 } from "@/components/ui/dialog";
 import UserAvatar from "@/components/profile/UserAvatar";
 
+const SCHEDULE_VISIBILITY_OPTIONS: {
+  value: ScheduleVisibility;
+  label: string;
+}[] = [
+  { value: "friends_summary", label: "Bạn bè — tóm tắt (mặc định)" },
+  { value: "friends_full", label: "Bạn bè — chi tiết (kèm phòng & GV)" },
+  { value: "private", label: "Riêng tư (ẩn với mọi người)" },
+];
+
 const SettingsPage = () => {
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
@@ -37,6 +49,8 @@ const SettingsPage = () => {
 
   // Privacy & Blocks
   const [savingPrivacy, setSavingPrivacy] = useState(false);
+  const [savingScheduleVisibility, setSavingScheduleVisibility] =
+    useState(false);
   const [blockedUsers, setBlockedUsers] = useState<BlockedUserItem[]>([]);
   const [loadingBlocks, setLoadingBlocks] = useState(true);
   const [unblockingId, setUnblockingId] = useState<string | null>(null);
@@ -92,6 +106,32 @@ const SettingsPage = () => {
       );
     } finally {
       setSavingPrivacy(false);
+    }
+  };
+
+  const currentScheduleVisibility: ScheduleVisibility =
+    user?.scheduleVisibility ?? "friends_summary";
+
+  const handleScheduleVisibilityChange = async (next: ScheduleVisibility) => {
+    if (!user || savingScheduleVisibility || next === currentScheduleVisibility) {
+      return;
+    }
+    setSavingScheduleVisibility(true);
+    try {
+      const updated = await scheduleService.updateVisibility(next);
+      useAuthStore
+        .getState()
+        .setUser({ ...user, scheduleVisibility: updated });
+      toast.success("Đã cập nhật quyền riêng tư thời khóa biểu.");
+    } catch (error) {
+      toast.error(
+        extractApiErrorMessage(
+          error,
+          "Không thể cập nhật quyền riêng tư thời khóa biểu.",
+        ),
+      );
+    } finally {
+      setSavingScheduleVisibility(false);
     }
   };
 
@@ -198,6 +238,44 @@ const SettingsPage = () => {
           >
             {user?.isPrivate ? "Đang bật" : "Đang tắt"}
           </Button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border p-4">
+          <div className="max-w-lg space-y-1">
+            <label
+              htmlFor="settings-schedule-visibility"
+              className="flex items-center gap-1.5 text-sm font-medium text-foreground"
+            >
+              <CalendarDays
+                className="size-4 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <span>Quyền riêng tư thời khóa biểu</span>
+            </label>
+            <p className="text-xs text-muted-foreground">
+              Bạn bè có thể tìm bạn cùng lớp và giờ rảnh chung; người lạ chỉ thấy
+              gợi ý cùng lớp (không lộ phòng học hay giờ học). Chọn Riêng tư sẽ ẩn
+              hoàn toàn.
+            </p>
+          </div>
+          <select
+            id="settings-schedule-visibility"
+            aria-label="Quyền riêng tư thời khóa biểu"
+            value={currentScheduleVisibility}
+            disabled={savingScheduleVisibility || !user}
+            onChange={(e) =>
+              void handleScheduleVisibilityChange(
+                e.target.value as ScheduleVisibility,
+              )
+            }
+            className="h-9 w-full sm:w-auto rounded-lg border border-input bg-background px-3 text-xs font-medium text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:opacity-50"
+          >
+            {SCHEDULE_VISIBILITY_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
         </div>
 
         <div className="space-y-3 border-t border-border pt-4">

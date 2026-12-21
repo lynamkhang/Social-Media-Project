@@ -27,11 +27,11 @@ export const useAuthStore = create<AuthState>()(
         localStorage.removeItem("chat-storage");
       },
 
-      signUp: async (username, password, email, fullname) => {
+      signUp: async (username, password, email, fullname, role) => {
         try {
           set({ loading: true });
 
-          await authService.signUp(username, password, email, fullname);
+          await authService.signUp(username, password, email, fullname, role);
 
           toast.success("Đăng ký thành công! Vui lòng đăng nhập.");
         } catch (error) {

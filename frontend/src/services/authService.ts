@@ -1,15 +1,17 @@
 import api from "@/lib/axios";
+import type { UserRole } from "@/types/schedule";
 
 export const authService = {
   signUp: async (
     username: string,
     password: string,
     email: string,
-    fullName: string
+    fullName: string,
+    role?: UserRole,
   ) => {
     const res = await api.post(
       "/auth/signup",
-      { username, password, email, fullName },
+      { username, password, email, fullName, ...(role ? { role } : {}) },
       { withCredentials: true }
     );
 

@@ -1,5 +1,5 @@
 import { Link, useLocation } from "react-router";
-import { House, MessageCircle, User, Users } from "lucide-react";
+import { CalendarDays, House, MessageCircle, User, Users } from "lucide-react";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useChatStore } from "@/stores/useChatStore";
 import { useFriendStore } from "@/stores/useFriendStore";
@@ -34,6 +34,13 @@ export function LeftNavRail() {
       icon: MessageCircle,
       badge: unreadChatCount,
       match: pathname.startsWith("/chat"),
+    },
+    {
+      to: "/schedule",
+      label: "Lịch học",
+      icon: CalendarDays,
+      badge: 0,
+      match: pathname.startsWith("/schedule"),
     },
     {
       to: "/profile",

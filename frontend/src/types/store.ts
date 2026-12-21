@@ -9,6 +9,7 @@ import type {
   PinnedMessage,
   SeenUser,
 } from "./chat";
+import type { UserRole } from "./schedule";
 import type { User } from "./user";
 
 export interface AuthState {
@@ -25,6 +26,7 @@ export interface AuthState {
     password: string,
     email: string,
     fullname: string,
+    role?: UserRole,
   ) => Promise<void>;
 
   signIn: (identifier: string, password: string) => Promise<void>;

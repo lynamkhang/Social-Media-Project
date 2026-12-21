@@ -7,6 +7,7 @@ export interface FriendUser {
 
 export interface FriendSuggestion extends FriendUser {
   mutualFriendsCount: number;
+  sharedClasses?: string[];
 }
 
 export interface FriendRequestItem {

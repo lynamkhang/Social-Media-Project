@@ -1,4 +1,5 @@
 import type { ReactionType } from "@/lib/utils";
+import type { ScheduleNotice, ScheduleNoticeMeta } from "./schedule";
 
 export type PostVisibility = "public" | "friends" | "private";
 
@@ -34,6 +35,9 @@ export interface Post {
   isLiked?: boolean;
   visibility: PostVisibility;
   isArchived?: boolean;
+  scheduleNoticeId?: string | null;
+  scheduleNotice?: ScheduleNotice | null;
+  scheduleNoticeMeta?: ScheduleNoticeMeta;
   createdAt: string;
   updatedAt: string;
 }

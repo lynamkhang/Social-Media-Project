@@ -4,6 +4,8 @@ import {
   notificationService,
   type AppNotification,
 } from "@/services/notificationService";
+import { scheduleService } from "@/services/scheduleService";
+import { extractApiErrorMessage } from "@/lib/utils";
 import type { Conversation } from "@/types/chat";
 import { useAuthStore } from "./useAuthStore";
 import { useChatStore } from "./useChatStore";
@@ -20,10 +22,55 @@ interface NotificationState {
   markAllRead: () => Promise<void>;
   acceptGroupInvite: (notificationId: string) => Promise<Conversation | null>;
   declineGroupInvite: (notificationId: string) => Promise<void>;
+  approveScheduleNotice: (notificationId: string, noticeId: string) => Promise<void>;
+  rejectScheduleNotice: (notificationId: string, noticeId: string) => Promise<void>;
+  applyScheduleNotice: (notificationId: string, noticeId: string) => Promise<void>;
+  dismissScheduleNotice: (notificationId: string, noticeId: string) => Promise<void>;
   reset: () => void;
 }
 
 const MAX_ITEMS = 30;
+
+type NotificationStoreSet = (
+  partial:
+    | Partial<NotificationState>
+    | ((state: NotificationState) => Partial<NotificationState>),
+) => void;
+
+const runScheduleAction = async (
+  set: NotificationStoreSet,
+  get: () => NotificationState,
+  notificationId: string,
+  nextStatus: "accepted" | "declined",
+  fn: () => Promise<unknown>,
+  onSuccess: () => void,
+  errorFallback: string,
+) => {
+  if (get().actingId) return;
+  set({ actingId: notificationId });
+  try {
+    await fn();
+    set((state) => {
+      const wasUnread = state.notifications.some(
+        (n) => n._id === notificationId && !n.read,
+      );
+      return {
+        notifications: state.notifications.map((n) =>
+          n._id === notificationId
+            ? { ...n, status: nextStatus, read: true }
+            : n,
+        ),
+        unreadCount: Math.max(0, state.unreadCount - (wasUnread ? 1 : 0)),
+      };
+    });
+    onSuccess();
+  } catch (error) {
+    console.error("Schedule notification action error:", error);
+    toast.error(extractApiErrorMessage(error, errorFallback));
+  } finally {
+    set({ actingId: null });
+  }
+};
 
 export const useNotificationStore = create<NotificationState>((set, get) => ({
   notifications: [],
@@ -158,6 +205,50 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
       set({ actingId: null });
     }
   },
+
+  approveScheduleNotice: (notificationId, noticeId) =>
+    runScheduleAction(
+      set,
+      get,
+      notificationId,
+      "accepted",
+      () => scheduleService.approveNotice(noticeId),
+      () => toast.success("Đã duyệt và gửi thông báo tới lớp"),
+      "Không thể duyệt đề xuất đổi lịch",
+    ),
+
+  rejectScheduleNotice: (notificationId, noticeId) =>
+    runScheduleAction(
+      set,
+      get,
+      notificationId,
+      "declined",
+      () => scheduleService.rejectNotice(noticeId),
+      () => toast.success("Đã từ chối đề xuất đổi lịch"),
+      "Không thể từ chối đề xuất đổi lịch",
+    ),
+
+  applyScheduleNotice: (notificationId, noticeId) =>
+    runScheduleAction(
+      set,
+      get,
+      notificationId,
+      "accepted",
+      () => scheduleService.applyNotice(noticeId),
+      () => toast.success("Đã áp dụng thay đổi vào lịch học của bạn"),
+      "Không thể áp dụng thay đổi lịch học",
+    ),
+
+  dismissScheduleNotice: (notificationId, noticeId) =>
+    runScheduleAction(
+      set,
+      get,
+      notificationId,
+      "declined",
+      () => scheduleService.dismissNotice(noticeId),
+      () => toast.info("Đã bỏ qua thông báo lịch học"),
+      "Không thể bỏ qua thông báo lịch học",
+    ),
 
   reset: () => {
     set({

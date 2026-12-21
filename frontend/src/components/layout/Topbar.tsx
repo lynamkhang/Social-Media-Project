@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import {
+  CalendarDays,
   Check,
   House,
   LogOut,
@@ -81,6 +82,13 @@ const Topbar = () => {
       icon: MessageCircle,
       badge: unreadChatCount,
       active: pathname.startsWith("/chat"),
+    },
+    {
+      to: "/schedule",
+      label: "Lịch học",
+      icon: CalendarDays,
+      badge: 0,
+      active: pathname.startsWith("/schedule"),
     },
   ];
 
